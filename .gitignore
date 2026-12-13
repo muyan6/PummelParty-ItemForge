@@ -1,0 +1,54 @@
+# Local workspace notes, agent configs, and scratch files
+AGENTS.md
+CLAUDE.md
+PROJECT_RULES.md
+QA_AUDIT_PROMPT.md
+审阅.txt
+PummelParty-道具Mod-调研与实现总结.md
+ActionSpawnGoal
+GameBoardController
+MinigameResults
+**/AGENTS.md
+**/CLAUDE.md
+
+# Build outputs, releases, and archives
+*.zip
+*.ifpkg
+*.ifdat
+*.exe
+*.dll
+*.pdb
+*.nupkg
+release/
+ItemTemplate-Patch/
+
+# Audit fixtures & screenshots
+docs/audit/
+
+# Reverse-engineering dumps & probes (keep only ItemForge source under pummel_re/ItemForge/)
+pummel_re/*
+!pummel_re/ItemForge/
+pummel_re/ItemForge/*.dll
+pummel_re/ItemForge/*.exe
+pummel_re/ItemForge/*.pdb
+
+# Third-party binaries & game templates under ItemForge-Pack/payload/
+ItemForge-Pack/payload/*
+!ItemForge-Pack/payload/ItemForge/
+ItemForge-Pack/payload/ItemForge/*.dll
+ItemForge-Pack/payload/ItemForge/*.exe
+
+# item-manager runtime, dependencies, and third-party WebView2 binaries
+item-manager/node_modules/
+item-manager/dist/
+item-manager/data/
+item-manager/desktop-shell/webview2/
+item-manager/*.log
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo

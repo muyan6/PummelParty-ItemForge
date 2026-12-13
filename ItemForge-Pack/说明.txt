@@ -1,0 +1,134 @@
+======================================================
+  Pummel Party 道具包 · ItemForge v1.2.1
+  更新日期：2026-12-12
+======================================================
+
+当前包内有 48 件内置道具与 48 张 128×128 图标（已加密内嵌于 ItemForge.dll 资产金库，发行桌面端同时对载荷包与运行时核心执行四层加固防篡改）；管理器编辑器提供 70 种机制底座、1~3 段复合效果积木连招、全 48 件专属 Low-Poly 3D 道具模型（支持 models/<ID>.obj 替换）与可选扩展玩法（大富翁买地收租 / 流动黑市商店，默认关闭，在工坊设置一键开关）。
+插件 DLL 为 506,880 bytes（已内置加密 48 件道具与 48 张图标金库并完成 IL 混淆加固）。字节数和安装成功只说明磁盘资产，不表示游戏已加载。
+（双击 install.bat / uninstall.bat 完成后窗口会自动暂停等待按键，方便查看结果或报错。）
+
+一、保留完整解压目录
+------------------------------------------------------
+以下 5 个脚本必须放在一起：
+  install.bat
+  install.ps1
+  uninstall.bat
+  uninstall.ps1
+  installer-common.ps1
+
+还必须保留完整 payload 目录，共 81 个文件，其中包括 48 张图标。
+不要只复制 BAT，不要从压缩软件中直接运行。脚本使用 Windows PowerShell 5.1。
+默认安装器从包内读 payload，不需要下载运行时依赖。
+
+二、安装到游戏目录
+------------------------------------------------------
+1. 退出 Pummel Party，把完整包解压到游戏目录以外的位置。
+2. 双击 install.bat。安装器按 Steam 注册位置、标准路径及 libraryfolders.vdf
+   查找游戏，支持多个库。必须定位包含 PummelParty.exe 的游戏根目录。
+3. 若自动查找失败，把游戏文件夹拖到 install.bat，或在本包目录执行：
+
+   install.bat "F:\SteamLibrary\steamapps\common\Pummel Party"
+
+PowerShell 中可执行：
+
+   & '.\install.bat' 'F:\SteamLibrary\steamapps\common\Pummel Party'
+   $LASTEXITCODE
+
+安装器先核对 payload 文件清单、DLL PE 文件头、道具 ID 和所有 PNG 解码/尺寸，
+再逐文件写入、回读 SHA-256，最后写游戏根的 .itemforge-manifest.json。
+成功输出应包括：
+
+   Installed ItemForge into ...
+   Verified 81 payload files and 48 icons.
+   Disk installation is verified. Start the game through Steam to check plugin loading.
+
+退出码 0 才表示此次磁盘安装通过。失败时退出非 0；已经触及的文件会按事务
+记录恢复原字节或原先不存在状态。若补偿也失败，输出会指出具体错误，不能
+把这次安装当作成功。多进程同时安装/卸载同一游戏根时，后来的操作会失败退出。
+
+三、管理道具、同步与重启
+------------------------------------------------------
+完整工程的管理器在 item-manager 目录。在该目录执行：
+
+   pnpm build
+   pnpm start
+
+默认打开 http://127.0.0.1:4788 。在“工坊设置”填写游戏根目录，编辑和预设
+先保存工作区；“写入游戏”才更新以下文件：
+
+   BepInEx\plugins\ItemForge\items.json
+   BepInEx\plugins\ItemForge\config.json
+   BepInEx\plugins\ItemForge\icons\<道具ID>.png
+   BepInEx\plugins\ItemForge\.itemforge-sync-manifest.json
+
+同步页比对道具、配置、图标归属与哈希、插件 DLL、BepInEx core、Doorstop。
+它显示的是磁盘与启动条件。缺 loader 时可保存数据，但会明确显示尚未就绪；
+DLL 部署入口会拒绝缺 loader 的目标。工作区“撤销上次更改”和游戏目录快照
+回滚是两个功能，分别恢复各自数据。
+
+默认图标按配色显示；同步清单标明的自定义 PNG 保留原图像素。恢复默认图标
+后要再次同步；游戏已经缓存图标/配置时，要退出并重启游戏加载。
+
+48 件内置道具按配置分为 14 件武器库专属（战略改盘/核武级限定）、34 件常规/小游戏池（占游戏 63/64 槽位）。
+新建时从管理器选择合法 kind、目标、模型，还可追加最多 2 条复合子效果（单件最多 1 个异步位移演出）。主副值的 0/default、上下限与单位
+并不相同，编辑器“游戏实际参数”会逐项说明；手写描述不会自动跟着数值变更。
+导出的 JSON 是游戏载荷，不包含管理器分类/标签或 PNG 图像。
+
+四、确认游戏加载与局内应急/续玩
+------------------------------------------------------
+从 Steam 正常启动游戏，查看：
+
+   <游戏目录>\BepInEx\LogOutput.log
+
+1. 局内若因极端工坊地图或异常状态卡住，按 Ctrl+Shift+F9 可执行无作弊安全脱困
+   （仅释放卡住的协程/瞄准锁并恢复视角与输入，不改动血量/钥匙/道具）。
+2. 联机开局自动校验房主与客机的 ItemForge 版本及 items.json 哈希，不一致时
+   双方屏幕顶部均会弹出明确告警。
+3. 玩到一半需要升级补丁时：全员退出游戏 → 运行新版 install.bat -Force 覆盖更新
+   → 房主读档继续。官方存档按 64 位道具 ID 还原背包与武器库，插件同步通过
+   BepInEx\plugins\ItemForge\turn-saves.json 自动恢复地雷/收费站/木马/状态/赌约
+   并向客机广播同步。
+
+核对实际 ItemForge 加载日志、版本和道具读取错误，再进入局内检查效果。
+修改 items/config/DLL/PNG 后必须重启；管理器没有本次游戏运行加载回执，
+“磁盘一致”“启动条件满足”不等于 70 种效果和联机已经实测通过。
+
+当前发行变更完成了源码/编译/IL/隔离文件验证；真实 Unity 运行、host+guest
+多人一致性、工坊地图、跨小游戏状态生命周期与长局性能仍待实机验收。
+联机前各端应使用相同插件与配置，但版本一致本身不能证明运行同步正确。
+
+五、卸载及保留规则
+------------------------------------------------------
+卸载必须指定游戏根；不要无参数双击后假定自动定位成功。
+把游戏文件夹拖到 uninstall.bat，或在本包目录执行：
+
+   uninstall.bat "F:\SteamLibrary\steamapps\common\Pummel Party"
+
+PowerShell 中：
+
+   & '.\uninstall.bat' 'F:\SteamLibrary\steamapps\common\Pummel Party'
+   $LASTEXITCODE
+
+卸载依据 .itemforge-manifest.json 逐文件处理，不删除整个 BepInEx/plugins
+或整个 WorkshopTemplates/Items。包内受管文件安装前已有原文件时，恢复原文件；
+本次新增的受管文件才删除。其他插件、其他模板和未受管用户文件保留。
+如果其他插件仍需本次新装的 BepInEx core/loader，这些共享运行时文件保留。
+因此“卸载成功”不保证整个 BepInEx 目录消失，也不承诺空目录被删除。
+
+安装前原文件备份位于：
+   <游戏目录>\BepInEx\plugins\ItemForge\.itemforge-restore\<SHA-256>
+
+受管文件安装后被修改时，默认安装/卸载会在改动任何文件之前中止（卸载退出 2）并列出路径。
+管理器同步过配置/图标也会形成这种差异。先另存自己的修改，确认需覆盖升级或彻底卸载时，可显式追加 `-Force` 参数执行（例如 `.\install.bat "游戏目录" -Force` 或 `.\uninstall.bat "游戏目录" -Force`）。不要手动删除安装清单或备份，也不要递归删除整个 BepInEx。
+旧包没有安装清单时退出 1，当前卸载器不会猜测归属或删除共享目录。
+
+六、退出码与失败处理
+------------------------------------------------------
+  0  操作成功，磁盘产物已验证。
+  1  查找、参数、包内容、权限/锁、写入/校验或归属错误；按实际错误路径处理。
+  2  卸载发现受管文件被修改，全部保留；先处理列出的差异再重试。
+
+找不到游戏：用包含 PummelParty.exe 的绝对目录重试。
+缺脚本/payload/图标：重新完整解压，保留 5 脚本与 81 文件。
+写文件被占用：退出游戏和占用文件的程序后重试；先核对失败输出和补偿结果。
+游戏更新后：先核对新的游戏版本兼容性和加载日志，不以重跑安装替代兼容验收。

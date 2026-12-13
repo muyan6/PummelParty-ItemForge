@@ -1,0 +1,106 @@
+[CmdletBinding()]
+param(
+    [string] $ManagedDir = 'F:\SteamLibrary\steamapps\common\Pummel Party\PummelParty_Data\Managed'
+)
+
+$ErrorActionPreference = 'Stop'
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repoRoot = Resolve-Path (Join-Path $scriptDir '..\..')
+$csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$bep = Join-Path $repoRoot 'pummel_re\bep\BepInEx\core'
+$cecilDll = Join-Path $repoRoot 'pummel_re\Mono.Cecil.dll'
+$outDll = Join-Path $scriptDir 'ItemForge.dll'
+$payloadDll = Join-Path $repoRoot 'ItemForge-Pack\payload\ItemForge\ItemForge.dll'
+$itemsJson = Join-Path $scriptDir 'items.json'
+$iconsDir = Join-Path $repoRoot 'ItemForge-Pack\payload\ItemForge\icons'
+
+# 1. Static anti-regression gate on C# sources
+$mainSrc = Get-Content (Join-Path $scriptDir 'ItemForge.cs') -Raw -Encoding UTF8
+if ($mainSrc -match 'case "trojan_item":[\s\S]{0,1200}GameManager\.rand\.Next') {
+    throw '[StaticGate] trojan_item must use ForgeRand, never GameManager.rand.Next'
+}
+if ($mainSrc -match 'Patch_ItemList_GetRandomItem[\s\S]{0,2000}GameManager\.rand\.NextDouble') {
+    throw '[StaticGate] Patch_ItemList_GetRandomItem must use ForgeRand.Value()'
+}
+if ($mainSrc -notmatch 'if \(ZP\.Net\.NetSystem\.IsServer\)\s*kc\.SpawnKeys') {
+    throw '[StaticGate] CoKeyRain kc.SpawnKeys must be guarded by ZP.Net.NetSystem.IsServer'
+}
+Write-Host '[StaticGate] C# netcode & RNG invariants passed.'
+
+# 2. Build ForgeObfuscator tool in temp dir
+$workDir = Join-Path $env:TEMP 'itemforge_build_work'
+if (Test-Path $workDir) { Remove-Item -Recurse -Force $workDir }
+New-Item -ItemType Directory -Path $workDir -Force | Out-Null
+Copy-Item -Force $cecilDll (Join-Path $workDir 'Mono.Cecil.dll')
+$obfExe = Join-Path $workDir 'ForgeObfuscator.exe'
+& $csc /nologo /utf8output /codepage:65001 /optimize+ "/r:$(Join-Path $workDir 'Mono.Cecil.dll')" "/out:$obfExe" (Join-Path $scriptDir 'ForgeObfuscator.cs')
+if ($LASTEXITCODE -ne 0) { throw "ForgeObfuscator compile failed ($LASTEXITCODE)" }
+
+# 3. Pack encrypted embedded vault (48 default items + 48 default PNGs -> if_vault.bin)
+$vaultBin = Join-Path $workDir 'if_vault.bin'
+& $obfExe pack-vault $itemsJson $iconsDir $vaultBin
+if ($LASTEXITCODE -ne 0) { throw "pack-vault failed ($LASTEXITCODE)" }
+
+# 4. Compile modular C# sources + embedded encrypted vault -> ItemForge.raw.dll
+$refs = @(
+    "$bep\BepInEx.dll",
+    "$bep\0Harmony.dll",
+    "$ManagedDir\netstandard.dll",
+    "$ManagedDir\Assembly-CSharp.dll",
+    "$ManagedDir\Assembly-CSharp-firstpass.dll",
+    "$ManagedDir\UnityEngine.dll",
+    "$ManagedDir\UnityEngine.CoreModule.dll",
+    "$ManagedDir\UnityEngine.UI.dll",
+    "$ManagedDir\UnityEngine.UIModule.dll",
+    "$ManagedDir\UnityEngine.IMGUIModule.dll",
+    "$ManagedDir\UnityEngine.PhysicsModule.dll",
+    "$ManagedDir\UnityEngine.AudioModule.dll",
+    "$ManagedDir\UnityEngine.ImageConversionModule.dll",
+    "$ManagedDir\UnityEngine.TextRenderingModule.dll",
+    "$ManagedDir\UnityEngine.InputLegacyModule.dll",
+    "$ManagedDir\UnityEngine.ParticleSystemModule.dll",
+    "$ManagedDir\UnityEngine.AnimationModule.dll",
+    "$ManagedDir\Unity.TextMeshPro.dll",
+    "$ManagedDir\Newtonsoft.Json.dll",
+    "$ManagedDir\Rewired_Core.dll",
+    "$ManagedDir\Rewired_Windows.dll"
+) | Where-Object { Test-Path $_ } | ForEach-Object { "/r:$_" }
+
+$sources = @(
+    (Join-Path $scriptDir 'ItemForge.cs'),
+    (Join-Path $scriptDir 'ItemForge.NetExtensions.cs'),
+    (Join-Path $scriptDir 'ItemForge.BoardModes.cs'),
+    (Join-Path $scriptDir 'ItemForge.Models.cs'),
+    (Join-Path $scriptDir 'ItemForge.Vault.cs')
+)
+$rawDll = Join-Path $workDir 'ItemForge.raw.dll'
+& $csc /nologo /utf8output /codepage:65001 /target:library /optimize+ /nowarn:0169,0649,0414,1701 "/resource:$vaultBin,if_vault.bin" "/out:$rawDll" $refs $sources
+if ($LASTEXITCODE -ne 0) { throw "csc.exe failed with exit code $LASTEXITCODE" }
+
+# 5. Layer 1 IL Obfuscation + String Encryption -> ItemForge.dll
+& $obfExe obfuscate $rawDll $outDll $ManagedDir $bep
+if ($LASTEXITCODE -ne 0) { throw "ForgeObfuscator obfuscate failed ($LASTEXITCODE)" }
+
+# 6. Automated Hardening Verification Gate (zero plaintext QQ/Chinese/PNG headers in final DLL!)
+$dllBytes = [IO.File]::ReadAllBytes($outDll)
+$utf16 = [Text.Encoding]::Unicode.GetString($dllBytes)
+$utf8 = [Text.Encoding]::UTF8.GetString($dllBytes)
+if ($utf16.Contains('903635610') -or $utf8.Contains('903635610')) {
+    throw '[HardeningGate] Plaintext QQ group leaked in ItemForge.dll!'
+}
+if ($utf16.Contains('TurnStatusManager') -or $utf8.Contains('TurnStatusManager')) {
+    throw '[HardeningGate] Internal symbol TurnStatusManager was not obfuscated!'
+}
+# Check zero raw PNG magic bytes (89 50 4E 47 0D 0A 1A 0A) in final DLL
+for ($i = 0; $i -lt $dllBytes.Length - 8; $i++) {
+    if ($dllBytes[$i] -eq 0x89 -and $dllBytes[$i+1] -eq 0x50 -and $dllBytes[$i+2] -eq 0x4E -and $dllBytes[$i+3] -eq 0x47 -and $dllBytes[$i+4] -eq 0x0D -and $dllBytes[$i+5] -eq 0x0A -and $dllBytes[$i+6] -eq 0x1A -and $dllBytes[$i+7] -eq 0x0A) {
+        throw "[HardeningGate] Raw unencrypted PNG header found at offset $i in ItemForge.dll!"
+    }
+}
+Write-Host '[HardeningGate] Verified: 0 plaintext QQ/internal-symbols/PNG headers in obfuscated ItemForge.dll!'
+
+Copy-Item -Force $outDll $payloadDll
+Remove-Item -Recurse -Force $workDir -ErrorAction SilentlyContinue
+$fi = Get-Item $outDll
+$hash = (Get-FileHash $outDll -Algorithm SHA256).Hash.ToLower()
+Write-Host "[Build-ItemForge] Built hardened $outDll ($($fi.Length) bytes, SHA256=$hash) and synced to payload."

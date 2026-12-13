@@ -1,0 +1,100 @@
+# Pummel Party — ItemForge Studio (`v1.2.1`)
+
+> 专为《揍击派对》（Pummel Party）打造的开源自定义道具工坊、游戏内 BepInEx/Harmony 插件引擎与桌面管理工具。
+
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
+## 功能亮点
+
+- **48 件内置创意道具 + 70 种可组合效果机制**：涵盖常规道具、武器库专属神器与小游戏奖励池，支持 1~3 段复合连招编排、自定义图标（54/54 矢量贴纸 + 自定义 PNG）与全参数可视化编辑。
+- **全 48 件专属 Low-Poly 3D 模型 & `.obj` 外挂加载器**：`ItemForge.Models.cs` 内置 30+ 套程序化 Low-Poly 3D 道具模型，同时支持将 Blender 导出的低模放入 `BepInEx/plugins/ItemForge/models/<道具ID>.obj` 直接替换。
+- **可选扩展棋盘玩法（默认关闭，工坊设置一键开关）**：
+  - **大富翁买地收租模式**（`landlordModeEnabled`）：购地升级 Lv1~Lv3、收租/强购与 3D 棋盘归属光环。
+  - **流动黑市道具商店**（`roamingShopEnabled`）：定期在棋盘刷出 3D 黑市摊位，使用钥匙抢购池内道具。
+- **联机同步与防卡死护栏**：
+  - 基于原生 `RPCRelayEventWithData` 实现房主权威执行、请求幂等去重、版本/清单哈希握手与内存态配置自动下发。
+  - 随官方回合自动保存伴生存档（地雷、收费站、木马、状态效果、扩展模式状态），支持 `Ctrl+Shift+F9` 无作弊安全脱困。
+- **可视化桌面道具工坊（`item-manager`）**：
+  - React 19 + TypeScript + Tailwind CSS + Hono + Zod 本地前后端，支持 7 套玩法预设、JSON 导入/导出、单级撤销、快照备份/回滚、Steam 路径自动识别、一键安装/卸载 Mod 与 Windows 原生 WebView2 单文件打包（`pnpm run pack:exe`）。
+
+## 仓库结构
+
+```text
+.
+├── pummel_re/ItemForge/      # 游戏内 C# BepInEx/Harmony 插件源码与一键编译脚本
+│   ├── ItemForge.cs          # 核心引擎、70 种道具机制与 26 个 Harmony 补丁
+│   ├── ItemForge.BoardModes.cs # 大富翁买地收租 & 流动黑市扩展玩法
+│   ├── ItemForge.Models.cs   # 程序化 Low-Poly 3D 模型库与 .obj 加载器
+│   ├── ItemForge.NetExtensions.cs # 联机扩展协议与分片同步
+│   ├── ItemForge.Vault.cs    # 内置资产金库与字符串加密运行时
+│   ├── ForgeObfuscator.cs    # 构建期 Mono.Cecil 资产打包与加固工具
+│   ├── GenIcons.cs           # 48 张默认道具图标生成器
+│   ├── Build-ItemForge.ps1   # C# 插件构建与静态/加固校验门禁
+│   ├── items.json            # 48 件内置道具默认定义
+│   └── config.json           # 插件默认配置
+├── item-manager/             # 可视化道具工坊（Web + Windows WebView2 桌面端）
+│   ├── src/                  # React 19 + Tailwind CSS 前端与单点共享契约
+│   ├── server/               # Hono 本地后端（工作区、同步、加密容器、热更新）
+│   ├── desktop-shell/        # Windows 原生 Edge WebView2 外壳与 NSIS 安装脚本
+│   ├── scripts/              # Node SEA + NSIS 一键发行构建脚本
+│   └── tests/                # Vitest 自动化测试（API、效果参数、安全容器）
+├── ItemForge-Pack/           # 离线安装/卸载 PowerShell 脚本与默认道具图标
+└── docs/                     # 架构地图、功能文档、更新日志与桌面发行计划
+```
+
+> **说明**：本仓库为**纯源码仓库**，不包含游戏本体程序集（`Assembly-CSharp.dll`）、第三方运行时二进制（BepInEx 5.x、Mono.Cecil、WebView2 SDK）或已编译发行包。
+
+## 快速开始（开发环境）
+
+### 1. 启动道具工坊 Web/本地服务
+
+前置要求：Node.js 22+、`pnpm`
+
+```powershell
+cd item-manager
+pnpm install
+pnpm run dev
+```
+
+运行类型检查与单元测试：
+
+```powershell
+cd item-manager
+pnpm run typecheck
+pnpm test
+```
+
+### 2. 从源码编译游戏内 Mod (`ItemForge.dll`)
+
+前置要求：Windows + .NET Framework 4.x (`csc.exe`)、已安装正版《揍击派对》以及第三方依赖：
+
+1. 下载 [BepInEx 5.x (x64)](https://github.com/BepInEx/BepInEx/releases) 并将其 `BepInEx/core/*.dll` 放至 `pummel_re/bep/BepInEx/core/`（若需离线打包，同步放至 `ItemForge-Pack/payload/`）。
+2. 将 `Mono.Cecil.dll`（随 BepInEx 附带）复制一份到 `pummel_re/Mono.Cecil.dll`。
+3. 执行构建脚本（传入你的游戏 `Managed` 目录）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File pummel_re/ItemForge/Build-ItemForge.ps1 `
+  -ManagedDir "C:\Program Files (x86)\Steam\steamapps\common\Pummel Party\PummelParty_Data\Managed"
+```
+
+### 3. 构建 Windows 独立安装包（可选）
+
+额外前置要求：Node.js 24+（支持 SEA）、NSIS (`makensis`)，并将 Microsoft WebView2 WinForms SDK DLL（`Microsoft.Web.WebView2.Core.dll`、`Microsoft.Web.WebView2.WinForms.dll`、`WebView2Loader.dll`）放入 `item-manager/desktop-shell/webview2/`。
+
+```powershell
+cd item-manager
+pnpm run pack:exe
+```
+
+## 文档索引
+
+- [架构地图](docs/ARCHITECTURE.md)
+- [道具工坊功能文档](docs/features/item-manager.md)
+- [变更日志](docs/CHANGELOG.md)
+- [桌面发行计划](docs/plans/desktop-release-plan.md)
+
+## 开源协议
+
+本项目基于 **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** 开源。任何基于本项目的修改与再分发须遵守 GPL-3.0 协议并同样公开源码。
+
+> 本项目为社区非官方 Mod，与《揍击派对》（Pummel Party）官方开发商 Rebuilt Games 无关联。
