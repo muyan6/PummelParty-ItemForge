@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  item-manager:
+    name: Typecheck, Test & Build (item-manager)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: item-manager
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: item-manager/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Production build
+        run: pnpm run build
+
+  csharp-static-gate:
+    name: C# Netcode & Payload Static Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify C# RNG/IsServer invariants & data parity
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            const src = fs.readFileSync("pummel_re/ItemForge/ItemForge.cs", "utf8");
+            if (/case "trojan_item":[\s\S]{0,1200}GameManager\.rand\.Next/.test(src)) {
+              throw new Error("[StaticGate] trojan_item must use ForgeRand, never GameManager.rand.Next");
+            }
+            if (/Patch_ItemList_GetRandomItem[\s\S]{0,2000}GameManager\.rand\.NextDouble/.test(src)) {
+              throw new Error("[StaticGate] Patch_ItemList_GetRandomItem must use ForgeRand.Value()");
+            }
+            if (!/if\s*\(ZP\.Net\.NetSystem\.IsServer\)\s*kc\.SpawnKeys/.test(src)) {
+              throw new Error("[StaticGate] CoKeyRain kc.SpawnKeys must be guarded by ZP.Net.NetSystem.IsServer");
+            }
+            for (const f of ["items.json", "config.json"]) {
+              const a = crypto.createHash("sha256").update(fs.readFileSync(`pummel_re/ItemForge/${f}`)).digest("hex");
+              const b = crypto.createHash("sha256").update(fs.readFileSync(`ItemForge-Pack/payload/ItemForge/${f}`)).digest("hex");
+              if (a !== b) throw new Error(`[ParityGate] ${f} differs between pummel_re/ItemForge and ItemForge-Pack/payload/ItemForge`);
+            }
+            const items = JSON.parse(fs.readFileSync("pummel_re/ItemForge/items.json", "utf8"));
+            if (!Array.isArray(items) || items.length !== 48) {
+              throw new Error(`[DataGate] Expected 48 default items, found ${items.length}`);
+            }
+            console.log("[StaticGate] Passed C# netcode/RNG invariants and items/config parity.");
+          '

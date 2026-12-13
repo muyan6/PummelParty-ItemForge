@@ -1,0 +1,17 @@
+﻿{
+    "Version": 0,
+    "title": "Item Template",
+    "description": "",
+    "language": "english",
+    "metaData": "",
+    "visibility": 2,
+    "tags": [
+        "Item"
+    ],
+    "isInternal": false,
+    "previewFiles": [],
+    "publishedFileId": 256,
+    "previewImageGuid": {
+        "serializedGuid": "00000000-0000-0000-0000-000000000000"
+    }
+}

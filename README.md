@@ -3,6 +3,7 @@
 > 专为《揍击派对》（Pummel Party）打造的开源自定义道具工坊、游戏内 BepInEx/Harmony 插件引擎与桌面管理工具。
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![CI](https://github.com/muyan6/PummelParty-ItemForge/actions/workflows/ci.yml/badge.svg)](https://github.com/muyan6/PummelParty-ItemForge/actions/workflows/ci.yml)
 
 ## 功能亮点
 
@@ -66,20 +67,31 @@ pnpm test
 
 ### 2. 从源码编译游戏内 Mod (`ItemForge.dll`)
 
-前置要求：Windows + .NET Framework 4.x (`csc.exe`)、已安装正版《揍击派对》以及第三方依赖：
+前置要求：Windows + .NET Framework 4.x (`csc.exe`)、已安装正版《揍击派对》。
 
-1. 下载 [BepInEx 5.x (x64)](https://github.com/BepInEx/BepInEx/releases) 并将其 `BepInEx/core/*.dll` 放至 `pummel_re/bep/BepInEx/core/`（若需离线打包，同步放至 `ItemForge-Pack/payload/`）。
-2. 将 `Mono.Cecil.dll`（随 BepInEx 附带）复制一份到 `pummel_re/Mono.Cecil.dll`。
-3. 执行构建脚本（传入你的游戏 `Managed` 目录）：
+1. 一键拉取精确版本的第三方编译依赖（BepInEx `5.4.23.3` x64 + Mono.Cecil + WebView2 `1.0.2903.40`）：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File pummel_re/ItemForge/Build-ItemForge.ps1 `
-  -ManagedDir "C:\Program Files (x86)\Steam\steamapps\common\Pummel Party\PummelParty_Data\Managed"
+powershell -ExecutionPolicy Bypass -File scripts/setup-deps.ps1
 ```
+
+2. **修 Bug / 日常调试构建（推荐，无混淆、带明文报错堆栈并自动部署到游戏目录）**：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File pummel_re/ItemForge/Build-ItemForge.ps1 -NoObfuscate -Deploy
+```
+
+3. **正式加固构建**（启用 IL 符号与字符串加密并同步到打包载荷）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File pummel_re/ItemForge/Build-ItemForge.ps1
+```
+
+> 详细的代码模块索引、26 个 Harmony 补丁速查表、F8 沙盒调试与联机红线见 **[开发者与修 Bug 排障指南](docs/DEVELOPMENT.md)**。
 
 ### 3. 构建 Windows 独立安装包（可选）
 
-额外前置要求：Node.js 24+（支持 SEA）、NSIS (`makensis`)，并将 Microsoft WebView2 WinForms SDK DLL（`Microsoft.Web.WebView2.Core.dll`、`Microsoft.Web.WebView2.WinForms.dll`、`WebView2Loader.dll`）放入 `item-manager/desktop-shell/webview2/`。
+额外前置要求：Node.js 24+（支持 SEA）、NSIS (`makensis`)，并已运行上方 `scripts/setup-deps.ps1`（会自动下载 WebView2 DLL 到 `item-manager/desktop-shell/webview2/`）。
 
 ```powershell
 cd item-manager
@@ -88,6 +100,8 @@ pnpm run pack:exe
 
 ## 文档索引
 
+- [开发者与修 Bug 排障指南](docs/DEVELOPMENT.md)
+- [贡献指南](CONTRIBUTING.md)
 - [架构地图](docs/ARCHITECTURE.md)
 - [道具工坊功能文档](docs/features/item-manager.md)
 - [变更日志](docs/CHANGELOG.md)

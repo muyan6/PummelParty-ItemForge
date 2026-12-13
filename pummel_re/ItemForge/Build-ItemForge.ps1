@@ -1,20 +1,97 @@
 [CmdletBinding()]
 param(
-    [string] $ManagedDir = 'F:\SteamLibrary\steamapps\common\Pummel Party\PummelParty_Data\Managed'
+    [string] $ManagedDir = '',
+    [string] $GameDir = '',
+    [Alias('DebugBuild')]
+    [switch] $NoObfuscate,
+    [switch] $Deploy
 )
 
 $ErrorActionPreference = 'Stop'
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$repoRoot = Resolve-Path (Join-Path $scriptDir '..\..')
+$repoRoot = (Resolve-Path (Join-Path $scriptDir '..\..')).Path
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $bep = Join-Path $repoRoot 'pummel_re\bep\BepInEx\core'
 $cecilDll = Join-Path $repoRoot 'pummel_re\Mono.Cecil.dll'
-$outDll = Join-Path $scriptDir 'ItemForge.dll'
+if (-not (Test-Path -LiteralPath $cecilDll)) {
+    $fallbackCecil = Join-Path $bep 'Mono.Cecil.dll'
+    if (Test-Path -LiteralPath $fallbackCecil) { $cecilDll = $fallbackCecil }
+}
+$outDll = if ($NoObfuscate) { Join-Path $scriptDir 'ItemForge.debug.dll' } else { Join-Path $scriptDir 'ItemForge.dll' }
 $payloadDll = Join-Path $repoRoot 'ItemForge-Pack\payload\ItemForge\ItemForge.dll'
 $itemsJson = Join-Path $scriptDir 'items.json'
 $iconsDir = Join-Path $repoRoot 'ItemForge-Pack\payload\ItemForge\icons'
 
-# 1. Static anti-regression gate on C# sources
+function Find-PummelPartyGameDir {
+    param([string] $ExplicitGameDir)
+    if (-not [string]::IsNullOrWhiteSpace($ExplicitGameDir)) { return $ExplicitGameDir }
+    if (-not [string]::IsNullOrWhiteSpace($env:PUMMEL_PARTY_DIR)) { return $env:PUMMEL_PARTY_DIR }
+
+    $roots = [Collections.Generic.List[string]]::new()
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($key in @('HKCU:\Software\Valve\Steam', 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam', 'HKLM:\SOFTWARE\Valve\Steam')) {
+        if (-not (Test-Path -LiteralPath $key)) { continue }
+        $props = Get-ItemProperty -LiteralPath $key
+        foreach ($prop in @('SteamPath', 'InstallPath')) {
+            $val = $props.$prop
+            if ($val) { $roots.Add([IO.Path]::GetFullPath([string]$val)) }
+        }
+    }
+    foreach ($base in @(${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
+        if ($base) { $roots.Add((Join-Path $base 'Steam')) }
+    }
+    foreach ($drive in @('C', 'D', 'E', 'F', 'G', 'H')) {
+        if (-not (Test-Path -LiteralPath "${drive}:\")) { continue }
+        foreach ($rel in @('SteamLibrary', 'Steam', 'Games\SteamLibrary', 'SteamGames')) {
+            $roots.Add("${drive}:\$rel")
+        }
+    }
+    for ($i = 0; $i -lt $roots.Count; $i++) {
+        $root = [IO.Path]::GetFullPath($roots[$i]).TrimEnd('\')
+        if (-not $seen.Add($root)) { continue }
+        $candidate = [IO.Path]::Combine($root, 'steamapps\common\Pummel Party')
+        if (Test-Path -LiteralPath ([IO.Path]::Combine($candidate, 'PummelParty_Data\Managed\Assembly-CSharp.dll'))) {
+            return $candidate
+        }
+        $vdf = [IO.Path]::Combine($root, 'steamapps\libraryfolders.vdf')
+        if (-not (Test-Path -LiteralPath $vdf)) { continue }
+        $text = [IO.File]::ReadAllText($vdf, [Text.Encoding]::UTF8)
+        foreach ($m in [regex]::Matches($text, '"(?:path|\d+)"\s*"((?:\\.|[^"\\])*)"')) {
+            $p = $m.Groups[1].Value.Replace('\\', '\').Replace('\"', '"')
+            if ([IO.Path]::IsPathRooted($p)) { $roots.Add($p) }
+        }
+    }
+    return ''
+}
+
+if ([string]::IsNullOrWhiteSpace($ManagedDir)) {
+    if (-not [string]::IsNullOrWhiteSpace($env:PUMMEL_MANAGED_DIR)) {
+        $ManagedDir = $env:PUMMEL_MANAGED_DIR
+    } else {
+        $detectedGame = Find-PummelPartyGameDir -ExplicitGameDir $GameDir
+        if ($detectedGame) {
+            $GameDir = $detectedGame
+            $ManagedDir = Join-Path $detectedGame 'PummelParty_Data\Managed'
+        }
+    }
+} elseif ([string]::IsNullOrWhiteSpace($GameDir)) {
+    $dataDir = Split-Path -Parent $ManagedDir
+    if ($dataDir -and (Split-Path -Leaf $dataDir) -eq 'PummelParty_Data') {
+        $GameDir = Split-Path -Parent $dataDir
+    }
+}
+
+if (-not (Test-Path -LiteralPath $csc)) {
+    throw "Microsoft .NET Framework 4.x csc.exe not found at $csc"
+}
+if ([string]::IsNullOrWhiteSpace($ManagedDir) -or -not (Test-Path -LiteralPath (Join-Path $ManagedDir 'Assembly-CSharp.dll'))) {
+    throw "Pummel Party Managed directory not found. Pass -ManagedDir '<game>\PummelParty_Data\Managed' or set PUMMEL_PARTY_DIR."
+}
+if (-not (Test-Path -LiteralPath (Join-Path $bep 'BepInEx.dll')) -or -not (Test-Path -LiteralPath $cecilDll)) {
+    throw "Missing BepInEx 5.4.23.3 / Mono.Cecil build dependencies. Run 'powershell -ExecutionPolicy Bypass -File scripts/setup-deps.ps1' first."
+}
+
+# 1. Static anti-regression gate on C# sources (always enforced, even in -NoObfuscate debug mode)
 $mainSrc = Get-Content (Join-Path $scriptDir 'ItemForge.cs') -Raw -Encoding UTF8
 if ($mainSrc -match 'case "trojan_item":[\s\S]{0,1200}GameManager\.rand\.Next') {
     throw '[StaticGate] trojan_item must use ForgeRand, never GameManager.rand.Next'
@@ -27,7 +104,7 @@ if ($mainSrc -notmatch 'if \(ZP\.Net\.NetSystem\.IsServer\)\s*kc\.SpawnKeys') {
 }
 Write-Host '[StaticGate] C# netcode & RNG invariants passed.'
 
-# 2. Build ForgeObfuscator tool in temp dir
+# 2. Build ForgeObfuscator tool in temp dir (used for pack-vault in all modes, and IL obfuscation in release mode)
 $workDir = Join-Path $env:TEMP 'itemforge_build_work'
 if (Test-Path $workDir) { Remove-Item -Recurse -Force $workDir }
 New-Item -ItemType Directory -Path $workDir -Force | Out-Null
@@ -41,7 +118,7 @@ $vaultBin = Join-Path $workDir 'if_vault.bin'
 & $obfExe pack-vault $itemsJson $iconsDir $vaultBin
 if ($LASTEXITCODE -ne 0) { throw "pack-vault failed ($LASTEXITCODE)" }
 
-# 4. Compile modular C# sources + embedded encrypted vault -> ItemForge.raw.dll
+# 4. Compile modular C# sources + embedded encrypted vault
 $refs = @(
     "$bep\BepInEx.dll",
     "$bep\0Harmony.dll",
@@ -73,34 +150,68 @@ $sources = @(
     (Join-Path $scriptDir 'ItemForge.Models.cs'),
     (Join-Path $scriptDir 'ItemForge.Vault.cs')
 )
-$rawDll = Join-Path $workDir 'ItemForge.raw.dll'
-& $csc /nologo /utf8output /codepage:65001 /target:library /optimize+ /nowarn:0169,0649,0414,1701 "/resource:$vaultBin,if_vault.bin" "/out:$rawDll" $refs $sources
-if ($LASTEXITCODE -ne 0) { throw "csc.exe failed with exit code $LASTEXITCODE" }
 
-# 5. Layer 1 IL Obfuscation + String Encryption -> ItemForge.dll
-& $obfExe obfuscate $rawDll $outDll $ManagedDir $bep
-if ($LASTEXITCODE -ne 0) { throw "ForgeObfuscator obfuscate failed ($LASTEXITCODE)" }
-
-# 6. Automated Hardening Verification Gate (zero plaintext QQ/Chinese/PNG headers in final DLL!)
-$dllBytes = [IO.File]::ReadAllBytes($outDll)
-$utf16 = [Text.Encoding]::Unicode.GetString($dllBytes)
-$utf8 = [Text.Encoding]::UTF8.GetString($dllBytes)
-if ($utf16.Contains('903635610') -or $utf8.Contains('903635610')) {
-    throw '[HardeningGate] Plaintext QQ group leaked in ItemForge.dll!'
-}
-if ($utf16.Contains('TurnStatusManager') -or $utf8.Contains('TurnStatusManager')) {
-    throw '[HardeningGate] Internal symbol TurnStatusManager was not obfuscated!'
-}
-# Check zero raw PNG magic bytes (89 50 4E 47 0D 0A 1A 0A) in final DLL
-for ($i = 0; $i -lt $dllBytes.Length - 8; $i++) {
-    if ($dllBytes[$i] -eq 0x89 -and $dllBytes[$i+1] -eq 0x50 -and $dllBytes[$i+2] -eq 0x4E -and $dllBytes[$i+3] -eq 0x47 -and $dllBytes[$i+4] -eq 0x0D -and $dllBytes[$i+5] -eq 0x0A -and $dllBytes[$i+6] -eq 0x1A -and $dllBytes[$i+7] -eq 0x0A) {
-        throw "[HardeningGate] Raw unencrypted PNG header found at offset $i in ItemForge.dll!"
+if ($NoObfuscate) {
+    $pdbOut = [IO.Path]::ChangeExtension($outDll, '.pdb')
+    & $csc /nologo /utf8output /codepage:65001 /target:library /debug:full /optimize- /define:DEBUG /nowarn:0169,0649,0414,1701 "/resource:$vaultBin,if_vault.bin" "/out:$outDll" $refs $sources
+    if ($LASTEXITCODE -ne 0) { throw "csc.exe (debug) failed with exit code $LASTEXITCODE" }
+    Remove-Item -Recurse -Force $workDir -ErrorAction SilentlyContinue
+    $fi = Get-Item $outDll
+    $hash = (Get-FileHash $outDll -Algorithm SHA256).Hash.ToLower()
+    Write-Host "[Build-ItemForge] Built UNOBFUSCATED DEBUG DLL $outDll ($($fi.Length) bytes, SHA256=$hash)"
+    if (Test-Path -LiteralPath $pdbOut) {
+        Write-Host "[Build-ItemForge] Debug symbols: $pdbOut"
     }
-}
-Write-Host '[HardeningGate] Verified: 0 plaintext QQ/internal-symbols/PNG headers in obfuscated ItemForge.dll!'
+    Write-Host '[Build-ItemForge] Note: Release payload DLL was NOT overwritten (debug mode).'
+} else {
+    $rawDll = Join-Path $workDir 'ItemForge.raw.dll'
+    & $csc /nologo /utf8output /codepage:65001 /target:library /optimize+ /nowarn:0169,0649,0414,1701 "/resource:$vaultBin,if_vault.bin" "/out:$rawDll" $refs $sources
+    if ($LASTEXITCODE -ne 0) { throw "csc.exe failed with exit code $LASTEXITCODE" }
 
-Copy-Item -Force $outDll $payloadDll
-Remove-Item -Recurse -Force $workDir -ErrorAction SilentlyContinue
-$fi = Get-Item $outDll
-$hash = (Get-FileHash $outDll -Algorithm SHA256).Hash.ToLower()
-Write-Host "[Build-ItemForge] Built hardened $outDll ($($fi.Length) bytes, SHA256=$hash) and synced to payload."
+    # 5. Layer 1 IL Obfuscation + String Encryption -> ItemForge.dll
+    & $obfExe obfuscate $rawDll $outDll $ManagedDir $bep
+    if ($LASTEXITCODE -ne 0) { throw "ForgeObfuscator obfuscate failed ($LASTEXITCODE)" }
+
+    # 6. Automated Hardening Verification Gate (zero plaintext QQ/Chinese/PNG headers in final DLL!)
+    $dllBytes = [IO.File]::ReadAllBytes($outDll)
+    $utf16 = [Text.Encoding]::Unicode.GetString($dllBytes)
+    $utf8 = [Text.Encoding]::UTF8.GetString($dllBytes)
+    if ($utf16.Contains('903635610') -or $utf8.Contains('903635610')) {
+        throw '[HardeningGate] Plaintext QQ group leaked in ItemForge.dll!'
+    }
+    if ($utf16.Contains('TurnStatusManager') -or $utf8.Contains('TurnStatusManager')) {
+        throw '[HardeningGate] Internal symbol TurnStatusManager was not obfuscated!'
+    }
+    for ($i = 0; $i -lt $dllBytes.Length - 8; $i++) {
+        if ($dllBytes[$i] -eq 0x89 -and $dllBytes[$i+1] -eq 0x50 -and $dllBytes[$i+2] -eq 0x4E -and $dllBytes[$i+3] -eq 0x47 -and $dllBytes[$i+4] -eq 0x0D -and $dllBytes[$i+5] -eq 0x0A -and $dllBytes[$i+6] -eq 0x1A -and $dllBytes[$i+7] -eq 0x0A) {
+            throw "[HardeningGate] Raw unencrypted PNG header found at offset $i in ItemForge.dll!"
+        }
+    }
+    Write-Host '[HardeningGate] Verified: 0 plaintext QQ/internal-symbols/PNG headers in obfuscated ItemForge.dll!'
+
+    Copy-Item -Force $outDll $payloadDll
+    Remove-Item -Recurse -Force $workDir -ErrorAction SilentlyContinue
+    $fi = Get-Item $outDll
+    $hash = (Get-FileHash $outDll -Algorithm SHA256).Hash.ToLower()
+    Write-Host "[Build-ItemForge] Built hardened $outDll ($($fi.Length) bytes, SHA256=$hash) and synced to payload."
+}
+
+if ($Deploy) {
+    if ([string]::IsNullOrWhiteSpace($GameDir) -or -not (Test-Path -LiteralPath $GameDir)) {
+        throw 'Cannot deploy: game directory not resolved. Pass -GameDir "<path to Pummel Party>".'
+    }
+    $targetPluginDir = Join-Path $GameDir 'BepInEx\plugins\ItemForge'
+    if (-not (Test-Path -LiteralPath (Join-Path $GameDir 'BepInEx\core\BepInEx.dll'))) {
+        throw "BepInEx is not installed in '$GameDir'. Run ItemForge-Pack\install.bat or install BepInEx 5.4.23.3 x64 first."
+    }
+    New-Item -ItemType Directory -Path $targetPluginDir -Force | Out-Null
+    $targetDll = Join-Path $targetPluginDir 'ItemForge.dll'
+    Copy-Item -Force $outDll $targetDll
+    if ($NoObfuscate) {
+        $srcPdb = [IO.Path]::ChangeExtension($outDll, '.pdb')
+        if (Test-Path -LiteralPath $srcPdb) {
+            Copy-Item -Force $srcPdb (Join-Path $targetPluginDir 'ItemForge.pdb')
+        }
+    }
+    Write-Host "[Deploy] Deployed to $targetDll"
+}

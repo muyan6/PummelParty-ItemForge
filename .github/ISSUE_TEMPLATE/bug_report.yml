@@ -1,0 +1,60 @@
+name: Bug 反馈 (Bug Report)
+description: 反馈游戏内道具 Bug、卡死软锁、联机不同步或桌面工坊问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: 问题所在模块
+      options:
+        - 游戏内 Mod (ItemForge.dll)
+        - 联机同步 (Host / Guest)
+        - 可选扩展玩法 (大富翁买地 / 流动黑市)
+        - 桌面道具工坊 (item-manager)
+        - 安装 / 卸载 / 更新脚本
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 游戏模式（工坊问题可选「不适用」）
+      options:
+        - 单人棋盘（含 AI）
+        - 多人联机 - 我是房主 (Host)
+        - 多人联机 - 我是客机 (Guest)
+        - 2v2 团队模式
+        - 不适用（仅桌面工坊问题）
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本号与地图名称
+      description: 例如 v1.2.1，原版地图「海盗宝藏」或具体创意工坊地图名
+      placeholder: "v1.2.1 / 原版地图名或工坊地图名"
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤与预期表现
+      description: 请尽量写清使用的道具名称、目标类型（自己/对手/AI）以及当时发生了什么
+      placeholder: |
+        1. 使用道具「XXX」瞄准对手
+        2. 触发后回合卡死 / 客机未同步 / ...
+        3. 按 Ctrl+Shift+F9 是否能脱困：是/否
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志片段（强烈建议提供）
+      description: 请粘贴 `<游戏目录>\BepInEx\LogOutput.log` 或 `%USERPROFILE%\AppData\LocalLow\Rebuilt Games\Pummel Party\Player.log` 中的报错片段
+      render: text
+    validations:
+      required: false

@@ -32,9 +32,10 @@ pummel_re/ItemForge/*.dll
 pummel_re/ItemForge/*.exe
 pummel_re/ItemForge/*.pdb
 
-# Third-party binaries & game templates under ItemForge-Pack/payload/
+# Third-party binaries under ItemForge-Pack/payload/ (keep ItemForge configs/icons & minimal WorkshopTemplates)
 ItemForge-Pack/payload/*
 !ItemForge-Pack/payload/ItemForge/
+!ItemForge-Pack/payload/WorkshopTemplates/
 ItemForge-Pack/payload/ItemForge/*.dll
 ItemForge-Pack/payload/ItemForge/*.exe
 

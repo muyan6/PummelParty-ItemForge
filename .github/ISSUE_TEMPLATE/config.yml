@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 开发者与修 Bug 排障指南
+    url: https://github.com/muyan6/PummelParty-ItemForge/blob/main/docs/DEVELOPMENT.md
+    about: 想直接参与修 Bug？先看 5 分钟无混淆调试与 26 补丁代码地图

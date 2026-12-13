@@ -1,0 +1,14 @@
+﻿{
+    "ItemNameToken": "Mod Item",
+    "DescriptionToken": "A Mod item",
+    "PrefabGuid": "",
+    "ReceivePrefabGuid": "",
+    "HeldPrefabGuid": "",
+    "IconTextureGuid": "",
+    "IconOffset": { "x": 0.0, "y": 0.0 },
+    "IconSize": { "x": 61.0, "y": 61.0 },
+    "HeldPosition": { "x": 0.0, "y": 0.0, "z": 0.0 },
+    "HeldRotation": { "x": 0.0, "y": 0.0, "z": 0.0 },
+    "HeldScale": { "x": 100.0, "y": 100.0, "z": 100.0 },
+    "HeldBone": 20
+}
