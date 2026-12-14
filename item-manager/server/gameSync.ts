@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import {
@@ -574,12 +575,19 @@ export class GameSyncService {
       sandboxEnabled: config.sandboxEnabled,
       landlordModeEnabled: config.landlordModeEnabled,
       roamingShopEnabled: config.roamingShopEnabled,
+      sfxVolume: config.sfxVolume,
     });
     let configMatches = false;
     if (gameConfigRaw !== null) {
       try {
         const actualConfig = GameConfigPayloadSchema.parse(parseJsonObject(gameConfigRaw, '游戏 config.json'));
-        configMatches = Object.entries(expectedConfig).every(([key, value]) => actualConfig[key as keyof typeof actualConfig] === value);
+        configMatches = Object.entries(expectedConfig).every(([key, value]) => {
+          const actual = actualConfig[key as keyof typeof actualConfig];
+          if (typeof value === 'number' && typeof actual === 'number') {
+            return Math.abs(value - actual) < 1e-4;
+          }
+          return actual === value;
+        });
       } catch (error) {
         configMatches = false;
         runtime.push({ id: -7, name: 'config.json 解析', kind: 'runtime', detail: (error as Error).message });
@@ -801,6 +809,7 @@ export class GameSyncService {
       sandboxEnabled: config.sandboxEnabled,
       landlordModeEnabled: config.landlordModeEnabled,
       roamingShopEnabled: config.roamingShopEnabled,
+      sfxVolume: config.sfxVolume,
     });
     const configSerialized = JSON.stringify(gameConfig, null, 2);
 
@@ -1190,6 +1199,7 @@ export class GameSyncService {
       // P1-07: 一并清理 ItemForge 运行期伴生存档、加密道具数据与同步清单，避免卸载后残留孤儿文件
       const runtimeLeftovers = [
         path.join(paths.pluginDir, 'turn-saves.json'),
+        path.join(paths.pluginDir, 'diagnostics.log'),
         path.join(paths.pluginDir, '.itemforge-sync-manifest.json'),
         paths.itemsIfDatPath,
       ];
@@ -1343,5 +1353,99 @@ export class GameSyncService {
       });
     }
     return out;
+  }
+
+  /** 一键汇总卡死诊断报告（Mod 飞行黑匣子 diagnostics.log + BepInEx/LogOutput.log + Unity Player.log，自动脱敏本机用户名路径） */
+  async exportDiagnosticsReport(
+    config: ForgeConfig,
+    items: ItemDefinition[],
+    lastSyncedAt: string | null = null,
+    options?: { unityPlayerLogPath?: string }
+  ): Promise<{
+    filename: string;
+    content: string;
+    sources: Array<{ name: string; found: boolean; lines: number }>;
+  }> {
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    const filename = `ItemForge-Diagnostics-${stamp}.txt`;
+
+    const homeDir = os.homedir();
+    const homeEscaped = homeDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const homeRegex = homeDir ? new RegExp(homeEscaped, 'gi') : null;
+    const redact = (text: string): string => {
+      let out = text;
+      if (homeRegex) out = out.replace(homeRegex, '%USERPROFILE%');
+      out = out.replace(/([A-Za-z]:\\Users\\)[^\\/\r\n]+/gi, '$1<USER>');
+      return out;
+    };
+
+    const readTailLines = async (filePath: string, maxLines: number): Promise<{ found: boolean; lines: number; text: string }> => {
+      try {
+        const raw = await fs.readFile(filePath, 'utf8');
+        const allLines = raw.replace(/\r\n/g, '\n').split('\n');
+        const tail = allLines.length > maxLines ? allLines.slice(-maxLines) : allLines;
+        return { found: true, lines: tail.length, text: redact(tail.join('\n').trim()) };
+      } catch {
+        return { found: false, lines: 0, text: '(未找到该日志文件)' };
+      }
+    };
+
+    const status = await this.getStatus(items, config, lastSyncedAt);
+    const paths = config.gamePath ? resolveGamePluginPaths(config.gamePath) : null;
+    const modDiagPath = paths ? path.join(paths.pluginDir, 'diagnostics.log') : '';
+    const bepLogPath = paths ? path.join(paths.normalized, 'BepInEx', 'LogOutput.log') : '';
+    const playerLogPath =
+      options?.unityPlayerLogPath ??
+      path.join(homeDir, 'AppData', 'LocalLow', 'Rebuilt Games', 'Pummel Party', 'Player.log');
+
+    const [modDiag, bepLog, playerLog] = await Promise.all([
+      modDiagPath ? readTailLines(modDiagPath, 400) : Promise.resolve({ found: false, lines: 0, text: '(尚未配置有效游戏目录)' }),
+      bepLogPath ? readTailLines(bepLogPath, 250) : Promise.resolve({ found: false, lines: 0, text: '(尚未配置有效游戏目录)' }),
+      readTailLines(playerLogPath, 200),
+    ]);
+
+    const safeConfig = {
+      banner: config.banner,
+      sandboxEnabled: config.sandboxEnabled,
+      landlordModeEnabled: config.landlordModeEnabled,
+      roamingShopEnabled: config.roamingShopEnabled,
+      sfxVolume: config.sfxVolume,
+      autoBackup: config.autoBackup,
+      gamePathConfigured: Boolean(config.gamePath),
+    };
+
+    const sections = [
+      '================ ItemForge Studio 卡死与异常诊断报告 ================',
+      `生成时间: ${now.toISOString()}`,
+      `运行平台: ${process.platform} ${process.arch} | Node ${process.version}`,
+      `游戏目录有效: ${status.gamePathValid} | BepInEx: ${status.bepInExInstalled} | Plugin: ${status.pluginInstalled}`,
+      `DLL 版本提示: ${status.pluginVersionHint || '未知'} | 已装大小: ${status.pluginSize} B | 内置大小: ${status.bundledDllSize} B`,
+      `道具统计: 工作区启用 ${status.workspaceEnabledCount} 件 / 游戏已装 ${status.gameItemsCount} 件 / 同步就绪 ${status.inSync}`,
+      `降级告警: ${status.degradedReason ?? '无'}`,
+      `工坊配置(已脱敏): ${JSON.stringify(safeConfig)}`,
+      '',
+      '---------------- [1/3] Mod 飞行黑匣子 (BepInEx/plugins/ItemForge/diagnostics.log) ----------------',
+      modDiag.text,
+      '',
+      '---------------- [2/3] BepInEx 日志尾部 (BepInEx/LogOutput.log) ----------------',
+      bepLog.text,
+      '',
+      '---------------- [3/3] Unity 引擎日志尾部 (Player.log) ----------------',
+      playerLog.text,
+      '',
+      '================ 报告结束（可直接发群或附在 GitHub Issue） ================',
+    ];
+
+    return {
+      filename,
+      content: sections.join('\n'),
+      sources: [
+        { name: 'ItemForge/diagnostics.log', found: modDiag.found, lines: modDiag.lines },
+        { name: 'BepInEx/LogOutput.log', found: bepLog.found, lines: bepLog.lines },
+        { name: 'Unity Player.log', found: playerLog.found, lines: playerLog.lines },
+      ],
+    };
   }
 }

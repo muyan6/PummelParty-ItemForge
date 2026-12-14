@@ -46,7 +46,7 @@ try {
     }
     $backupPaths = @($manifest.files | Where-Object { $_.previousSha256 } | ForEach-Object { [string]$_.restorePath } | Sort-Object -Unique)
     foreach ($relative in $backupPaths) { Remove-TransactionFile $transaction ('BepInEx\plugins\ItemForge\' + $relative) }
-    foreach ($leftover in @('BepInEx\plugins\ItemForge\turn-saves.json', 'BepInEx\plugins\ItemForge\.itemforge-sync-manifest.json')) {
+    foreach ($leftover in @('BepInEx\plugins\ItemForge\turn-saves.json', 'BepInEx\plugins\ItemForge\diagnostics.log', 'BepInEx\plugins\ItemForge\items.ifdat', 'BepInEx\plugins\ItemForge\.itemforge-sync-manifest.json')) {
         $leftoverAbs = Resolve-ChildPath $gamePath $leftover
         if (Test-Path -LiteralPath $leftoverAbs -PathType Leaf) { Remove-TransactionFile $transaction $leftover }
     }

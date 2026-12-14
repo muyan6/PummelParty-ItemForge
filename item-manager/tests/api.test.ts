@@ -1455,4 +1455,58 @@ describe('ItemForge Studio Backend API & Contracts', () => {
     expect(uninstRes.status).toBe(200);
     await expect(fs.access(path.join(pluginDir, 'items.ifdat'))).rejects.toThrow();
   });
+
+  it('sfxVolume 音效音量四点一线与一键导出脱敏诊断报告 (/api/diagnostics/export)', async () => {
+    const initial = (await (await app.request('/api/config')).json()) as {
+      config: { sfxVolume: number };
+    };
+    expect(initial.config.sfxVolume).toBeCloseTo(0.55, 2);
+
+    const patchRes = await app.request('/api/config', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sfxVolume: 0.25 }),
+    });
+    expect(patchRes.status).toBe(200);
+    expect(((await patchRes.json()) as { config: { sfxVolume: number } }).config.sfxVolume).toBeCloseTo(0.25, 2);
+
+    const syncRes = await app.request('/api/game/sync', { method: 'POST' });
+    expect(syncRes.status).toBe(200);
+    const writtenConfig = JSON.parse(
+      await fs.readFile(path.join(fakeGameDir, 'BepInEx', 'plugins', 'ItemForge', 'config.json'), 'utf8')
+    ) as { sfxVolume: number };
+    expect(writtenConfig.sfxVolume).toBeCloseTo(0.25, 2);
+
+    // 写入模拟 Mod 飞行黑匣子日志与 BepInEx 日志（含待脱敏本机路径）
+    await fs.writeFile(
+      path.join(fakeGameDir, 'BepInEx', 'plugins', 'ItemForge', 'diagnostics.log'),
+      '[12:00:00][T2][Host][ReaperGuard] Skip unowned reaper popup at Node#12\nC:\\Users\\TestSecretUser\\Desktop\\test.txt\n',
+      'utf8'
+    );
+    await fs.writeFile(
+      path.join(fakeGameDir, 'BepInEx', 'LogOutput.log'),
+      '[Info : ItemForge] Ready\n',
+      'utf8'
+    );
+
+    const diagRes = await app.request('/api/diagnostics/export');
+    expect(diagRes.status).toBe(200);
+    const diag = (await diagRes.json()) as {
+      filename: string;
+      content: string;
+      sources: Array<{ name: string; found: boolean; lines: number }>;
+    };
+    expect(diag.filename).toMatch(/^ItemForge-Diagnostics-\d{8}-\d{6}\.txt$/);
+    expect(diag.content).toContain('[ReaperGuard] Skip unowned reaper popup at Node#12');
+    expect(diag.content).toContain('[Info : ItemForge] Ready');
+    expect(diag.content).not.toContain('TestSecretUser');
+    expect(diag.content).toContain('C:\\Users\\<USER>\\Desktop\\test.txt');
+    expect(diag.sources.find((s) => s.name === 'ItemForge/diagnostics.log')?.found).toBe(true);
+    expect(diag.sources.find((s) => s.name === 'BepInEx/LogOutput.log')?.found).toBe(true);
+
+    // download=1 返回可下载纯文本响应头
+    const dlRes = await app.request('/api/diagnostics/export?download=1');
+    expect(dlRes.status).toBe(200);
+    expect(dlRes.headers.get('content-disposition')).toContain('attachment; filename="ItemForge-Diagnostics-');
+  });
 });

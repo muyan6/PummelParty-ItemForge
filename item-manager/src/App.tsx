@@ -484,6 +484,28 @@ export function App() {
     });
   };
 
+  const handleExportDiagnostics = async () => {
+    if (busy) return;
+    await runMutation(async () => {
+      const report = await api.exportDiagnostics();
+      const blob = new Blob([report.content], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = report.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      const hitNames = report.sources.filter((s) => s.found).map((s) => s.name);
+      notify(
+        hitNames.length > 0
+          ? `已导出诊断日志 ${report.filename}（含 ${hitNames.join('、')}），直接发群或贴到 GitHub Issue 即可`
+          : `已导出基础诊断报告 ${report.filename}（暂未检测到游戏运行日志，请先启动一次游戏）`
+      );
+    });
+  };
+
   const handleResetAllBuiltIn = async () => {
     const count = items.filter((item) => item.builtIn).length;
     if (busy || !window.confirm(`恢复全部 ${count} 件内置道具的工作区参数和默认图标？自创道具保留。可用“撤销上次工作区更改”恢复。`)) return;
@@ -1507,6 +1529,7 @@ export function App() {
             onDetectGamePath={handleDetectGamePath}
             onImportFromGame={handleImportFromGame}
             onRollback={handleRollback}
+            onExportDiagnostics={handleExportDiagnostics}
             onGoSettings={() => setTab('settings')}
           />
         )}

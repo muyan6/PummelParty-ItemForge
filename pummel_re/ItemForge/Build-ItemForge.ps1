@@ -148,7 +148,8 @@ $sources = @(
     (Join-Path $scriptDir 'ItemForge.NetExtensions.cs'),
     (Join-Path $scriptDir 'ItemForge.BoardModes.cs'),
     (Join-Path $scriptDir 'ItemForge.Models.cs'),
-    (Join-Path $scriptDir 'ItemForge.Vault.cs')
+    (Join-Path $scriptDir 'ItemForge.Vault.cs'),
+    (Join-Path $scriptDir 'ItemForge.Diagnostics.cs')
 )
 
 if ($NoObfuscate) {

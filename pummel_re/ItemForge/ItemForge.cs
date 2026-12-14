@@ -25,6 +25,7 @@ namespace ItemForge
         public bool sandboxEnabled = false;
         public bool landlordModeEnabled = false;
         public bool roamingShopEnabled = false;
+        public float sfxVolume = 0.55f;
     }
 
     public class ForgeEffectStep
@@ -62,6 +63,7 @@ namespace ItemForge
         public static string IconsDir { get { return Path.Combine(Root, "icons"); } }
         public static string ModelsDir { get { return Path.Combine(Root, "models"); } }
         public static string TurnSavesJson { get { return Path.Combine(Root, "turn-saves.json"); } }
+        public static string DiagnosticsLog { get { return Path.Combine(Root, "diagnostics.log"); } }
     }
 
     // ============================ v5.0 统一联机安全随机源 (X10 + P0-09 确定性种子回放) ============================
@@ -1280,6 +1282,16 @@ namespace ItemForge
             var board = GameManager.Board;
             if (board == null) yield break;
 
+            ForgeDiagnostics.RecordTileArrival(landingPlayer, node, allowInteractionPopup, triggeredBeforeRoll, isPassThrough);
+
+            // 防止道具背包面板与格子交互/领地弹窗重叠抢焦点导致死锁
+            try
+            {
+                var ui = GameManager.UIController;
+                if (ui != null && ui.InventoryUI != null) ui.InventoryUI.Hide();
+            }
+            catch { }
+
             bool hasWorkshopEvent = node.modBoardSpace != null && node.modBoardSpace.HasBoardSpaceEvent();
             // P0-07: 由调用方显式指明是否为摇骰前道具触发（避免 MoveArc/Idle 瞬态导致 triggeredBeforeRoll 恒为 false）
             bool shouldResetModdedLand = triggeredBeforeRoll || (landingPlayer == board.CurPlayer && !IsReverseWalking(landingPlayer) && landingPlayer.PlayerState != BoardPlayerState.Moving);
@@ -1345,9 +1357,13 @@ namespace ItemForge
             // 创意工坊自定义格子的事件只在当前回合玩家踩上去时安全弹窗，避免切走回合控制
             if (hasWorkshopEvent && board.CurPlayer != landingPlayer) yield break;
 
-            // 方案 A: 仅精准拦截“非当前回合玩家被轰入无主收割者格”时的占领交互弹窗（原生 ActionInteractionChoice 只认 CurPlayer，给对手开窗必卡死）；
-            // 已有主人的收割者格（直接砍人吸血/钥匙）与其他 13 种原生陷阱（捕兽夹/喷火/校车等）均不弹窗，保持 100% 正常触发！
-            if (board.CurPlayer != landingPlayer && IsUnownedReaperNode(node)) yield break;
+            // 收割者领地防死锁守卫：凡是非当前回合玩家、或道具阶段强制位移落地（飞天摔/踹飞/弹簧/换位等）落入无主收割者格时，
+            // 统一跳过占领购买弹窗（避免与道具阶段/背包 UI/钥匙不足锁定按钮冲突死锁）；已有主人的收割者格砍人效果仍正常触发！
+            if (IsUnownedReaperNode(node) && (board.CurPlayer != landingPlayer || triggeredBeforeRoll || landingPlayer.PlayerState != BoardPlayerState.Moving))
+            {
+                ForgeDiagnostics.Record("ReaperGuard", "Skip unowned reaper popup on item displacement for " + (landingPlayer.GamePlayer != null ? landingPlayer.GamePlayer.Name : "player") + " at Node#" + node.NodeID);
+                yield break;
+            }
 
             if (board.Camera != null)
             {
@@ -1712,7 +1728,7 @@ namespace ItemForge
                         ForgeItem.HurtRaw(source, target, impactDmg, "ItemForge_Arc", true);
                     }
                     if (triggerArrival)
-                        yield return CoTriggerTileArrival(target, dest, target == (board != null ? board.CurPlayer : null));
+                        yield return CoTriggerTileArrival(target, dest, target == (board != null ? board.CurPlayer : null), target == (board != null ? board.CurPlayer : null));
                 }
             }
             finally
@@ -2470,6 +2486,13 @@ namespace ItemForge
             {
                 TrySafeUnstuck(curBoard);
             }
+            if ((Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) &&
+                (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) &&
+                Input.GetKeyDown(KeyCode.F10) && IsActiveBoardMode(curBoard))
+            {
+                ForgeDiagnostics.DumpFreezeSnapshot(curBoard, "ManualSnapshot_Ctrl+Shift+F10");
+                NativeAssetVault.ShowBanner("ItemForge 现场诊断快照已保存至 diagnostics.log", LargeTextType.Neutral, 2.4f);
+            }
             bool sandboxAllowed = CanOpenSandbox(curBoard);
             if (!sandboxAllowed && (_showSandbox || _sandboxSessionActive))
             {
@@ -2738,30 +2761,18 @@ namespace ItemForge
             _sandboxStatus = "已拉来 " + idx + " 个不死沙包（已错开奖杯与钥匙数量）";
         }
 
-        /// <summary>无作弊局内安全脱困 (Ctrl+Shift+F9): 仅清理卡住的瞄准/精确骰/异步协程锁并恢复视角与输入，不改动血量/钥匙/道具/使用状态</summary>
+        private static readonly System.Reflection.FieldInfo F_InteractionStack = typeof(BoardPlayer).GetField("m_interactionSessionStack", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+
+        /// <summary>无作弊局内强制安全脱困 (Ctrl+Shift+F9): 记录完整现场黑匣子快照，真正中断卡死的原生交互弹窗/背包/协程锁并恢复回合控制，不改动血量/钥匙/道具</summary>
         internal void TrySafeUnstuck(GameBoardController board)
         {
             try
             {
-                var cur = board != null ? board.CurPlayer : null;
-                // R-06: 若当前未处于任何 Mod 瞄准/异步锁且玩家正正常移动/交互，需 3 秒内连按两次防误触
-                bool likelyNormalFlow =
-                    !ForgeAimSession.Active &&
-                    !ExactDiceSession.Active &&
-                    !BoardModesManager.HasActivePrompt &&
-                    !BoardNavigationHelper.IsBusy(cur) &&
-                    cur != null &&
-                    (cur.PlayerState == BoardPlayerState.Moving ||
-                     cur.PlayerState == BoardPlayerState.Interacting ||
-                     cur.PlayerState == BoardPlayerState.MakingInteractionChoice);
-                if (likelyNormalFlow && Time.unscaledTime > _unstuckConfirmUntil)
-                {
-                    _unstuckConfirmUntil = Time.unscaledTime + 3.0f;
-                    NativeAssetVault.ShowBanner("当前回合正在正常进行：若确认卡死，请在 3 秒内再按一次 Ctrl+Shift+F9 脱困", LargeTextType.Neutral, 2.8f);
-                    return;
-                }
+                // 1. 先保留卡死前的真实完整现场快照，方便玩家导出发群定位
+                ForgeDiagnostics.DumpFreezeSnapshot(board, "Ctrl+Shift+F9");
                 _unstuckConfirmUntil = -1f;
 
+                var cur = board != null ? board.CurPlayer : null;
                 _gameSpeed = 1f;
                 Time.timeScale = 1f;
                 ForgeAimSession.Cancel(false);
@@ -2769,26 +2780,66 @@ namespace ItemForge
                 bool hadModesPrompt = BoardModesManager.HasActivePrompt;
                 BoardModesManager.ForceUnstuck(board);
                 BoardNavigationHelper.ResetAsyncState();
-                // 兜底隐藏任何异常残留的棋盘交互弹窗，防挡屏
+
+                // 2. 强制关闭残留背包 UI 与原版棋盘交互弹窗（如收割者领地/宝箱卡死弹窗）
                 try
                 {
                     var ui = GameManager.UIController;
-                    if (ui != null && ui.BoardPopupDialog != null && ui.BoardPopupDialog.window != null)
-                        ui.BoardPopupDialog.window.SetState(MainMenuWindowState.Hidden);
+                    if (ui != null)
+                    {
+                        if (ui.InventoryUI != null) ui.InventoryUI.Hide();
+                        if (ui.BoardPopupDialog != null && ui.BoardPopupDialog.window != null)
+                            ui.BoardPopupDialog.window.SetState(MainMenuWindowState.Hidden);
+                    }
                 }
                 catch { }
 
-                if (!hadModesPrompt && cur != null && board.BoardState == GameBoardState.PlayTurns &&
+                // 3. 真正打断卡死的原生 InteractionSession（之前仅隐藏弹窗而跳过恢复状态，导致彻底锁死）
+                if (cur != null)
+                {
+                    try
+                    {
+                        cur.CloseInventory();
+                    }
+                    catch { }
+                    try
+                    {
+                        int guard = 0;
+                        while (cur.IsInInteractionSession && guard < 8)
+                        {
+                            guard++;
+                            cur.FinishCurrentInteraction();
+                        }
+                        if (cur.IsInInteractionSession && F_InteractionStack != null)
+                        {
+                            var stackObj = F_InteractionStack.GetValue(cur);
+                            if (stackObj != null)
+                            {
+                                var clearM = stackObj.GetType().GetMethod("Clear", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                                if (clearM != null) clearM.Invoke(stackObj, null);
+                            }
+                        }
+                        if (board != null) board.EndInteractionSession(0f);
+                    }
+                    catch (Exception ex)
+                    {
+                        ForgeDiagnostics.RecordException("TrySafeUnstuck.ClearInteraction", ex);
+                    }
+                }
+
+                // 4. 若当前玩家存活且处于棋盘回合态，直接将位置对齐当前格并恢复回合操作（不再因卡在 Interacting/MakingInteractionChoice/Moving 而跳过！）
+                if (!hadModesPrompt && cur != null && board != null && board.BoardState == GameBoardState.PlayTurns &&
                     cur.LocalHealth > 0 && cur.PlayerState != BoardPlayerState.Dead && cur.PlayerState != BoardPlayerState.Dying)
                 {
                     bool canControl = ZP.Net.NetSystem.IsServer || (cur.GamePlayer != null && cur.GamePlayer.IsLocalPlayer);
-                    if (canControl && !cur.IsInInteractionSession &&
-                        cur.PlayerState != BoardPlayerState.Moving &&
-                        cur.PlayerState != BoardPlayerState.MoveJump &&
-                        cur.PlayerState != BoardPlayerState.MoveTeleport &&
-                        cur.PlayerState != BoardPlayerState.Interacting &&
-                        cur.PlayerState != BoardPlayerState.MakingInteractionChoice)
+                    if (canControl)
                     {
+                        try
+                        {
+                            if (cur.CurrentNode != null)
+                                BoardNavigationHelper.SyncPlayerSlotAndDice(cur);
+                        }
+                        catch { }
                         ForgeAimSession.RestoreTurnControlFull(cur);
                     }
                     else if (board.Camera != null)
@@ -2798,6 +2849,7 @@ namespace ItemForge
                         board.Camera.TargetCameraAngle = 45f;
                     }
                 }
+
                 if (!ZP.Net.NetSystem.IsServer && board != null)
                 {
                     BoardPlayer localPlayer = board.BoardPlayers != null
@@ -2805,17 +2857,19 @@ namespace ItemForge
                         : null;
                     ForgeNetSync.RequestHostUnstuck(board, localPlayer);
                 }
-                Log.LogInfo("[ItemForge] 已执行安全脱困 (Ctrl+Shift+F9)");
+                ForgeDiagnostics.Record("Unstuck", "Force unstuck completed for cur=" + (cur != null && cur.GamePlayer != null ? cur.GamePlayer.Name : "null") + " postState=" + (cur != null ? cur.PlayerState.ToString() : "null"));
+                Log.LogInfo("[ItemForge] 已执行强制安全脱困 (Ctrl+Shift+F9)，现场快照已写入 diagnostics.log");
                 NativeAssetVault.ShowBanner(
                     ZP.Net.NetSystem.IsServer
-                        ? "ItemForge 安全脱困完成 · 已恢复视角与回合控制"
-                        : "已执行本地脱困并通知房主（若全员卡住请房主按 Ctrl+Shift+F9）",
+                        ? "ItemForge 强制脱困完成 · 现场日志已存至 diagnostics.log"
+                        : "已执行本地脱困并通知房主 · 现场日志已存至 diagnostics.log",
                     LargeTextType.Neutral,
-                    2.6f
+                    3.0f
                 );
             }
             catch (Exception e)
             {
+                ForgeDiagnostics.RecordException("TrySafeUnstuck", e);
                 Log.LogWarning("[ItemForge] TrySafeUnstuck 异常: " + e.Message);
             }
         }
@@ -6361,13 +6415,31 @@ namespace ItemForge
                 if (_activeSfxCount >= 4) return;
                 LastSfxTime[cid] = now;
 
+                float modSfxMul = ItemForgePlugin.Cfg != null ? Mathf.Clamp01(ItemForgePlugin.Cfg.sfxVolume) : 0.55f;
+                if (modSfxMul <= 0.001f) return;
+
                 var go = new GameObject("ForgeSFX");
                 go.transform.position = pos;
                 var src = go.AddComponent<AudioSource>();
                 src.clip = clip;
                 src.loop = false;
+                var sfxMixer = AudioSystem.GetMixerGroup(SoundType.Effect);
+                float fallbackGameVol = 1f;
+                if (sfxMixer != null)
+                {
+                    src.outputAudioMixerGroup = sfxMixer;
+                }
+                else
+                {
+                    fallbackGameVol = Mathf.Clamp01(Settings.MasterVolume) * Mathf.Clamp01(Settings.EffectsVolume);
+                }
                 float safePitch = Mathf.Clamp(pitch, 0.88f, 1.18f);
-                float safeVol = Mathf.Clamp(volume * 0.72f, 0.1f, 0.72f);
+                float safeVol = Mathf.Clamp(volume * 0.72f * modSfxMul * fallbackGameVol, 0f, 0.72f);
+                if (safeVol <= 0.001f)
+                {
+                    UnityEngine.Object.Destroy(go);
+                    return;
+                }
                 src.pitch = safePitch;
                 src.volume = safeVol;
                 src.spatialBlend = 0.2f;
@@ -7147,9 +7219,17 @@ namespace ItemForge
             try
             {
                 var self = player != null ? player.BoardObject : null;
-                if (self != null) Execute(self, null);
+                if (self != null)
+                {
+                    ForgeDiagnostics.RecordItemUse(self, kind, kind, 0, null);
+                    Execute(self, null);
+                }
             }
-            catch (Exception e) { ItemForgePlugin.Log.LogError("[ItemForge] 使用失败 (" + kind + "): " + e); }
+            catch (Exception e)
+            {
+                ForgeDiagnostics.RecordException("ForgeItem.Use(" + kind + ")", e);
+                ItemForgePlugin.Log.LogError("[ItemForge] 使用失败 (" + kind + "): " + e);
+            }
             Finish(true);
         }
 
@@ -7158,6 +7238,7 @@ namespace ItemForge
             if (self == null || def == null) return;
             try
             {
+                ForgeDiagnostics.RecordItemUse(self, def.kind, def.name, def.id, explicitTarget);
                 var tmpGo = new GameObject("ForgeExecRunner");
                 var runner = tmpGo.AddComponent<ForgeItem>();
                 runner.kind = def.kind ?? "chicken_curse";
@@ -7168,7 +7249,11 @@ namespace ItemForge
                 runner.Execute(self, explicitTarget);
                 UnityEngine.Object.Destroy(tmpGo, 0.2f);
             }
-            catch (Exception e) { ItemForgePlugin.Log.LogError("[ItemForge] 释放失败 (" + def.kind + "): " + e); }
+            catch (Exception e)
+            {
+                ForgeDiagnostics.RecordException("ForgeItem.ExecuteWithExplicitTarget(" + def.kind + ")", e);
+                ItemForgePlugin.Log.LogError("[ItemForge] 释放失败 (" + def.kind + "): " + e);
+            }
         }
 
         private void Execute(BoardPlayer self, BoardPlayer explicitTarget)
@@ -9391,7 +9476,7 @@ namespace ItemForge
                         HurtRaw(source, target, dmg, "ItemForge_RainbowYeet", true);
                     }
                     yield return new WaitForSeconds(0.45f);
-                    yield return BoardNavigationHelper.CoTriggerTileArrival(target, dest, target == (board != null ? board.CurPlayer : null));
+                    yield return BoardNavigationHelper.CoTriggerTileArrival(target, dest, target == (board != null ? board.CurPlayer : null), target == (board != null ? board.CurPlayer : null));
                 }
             }
             finally
@@ -9455,7 +9540,7 @@ namespace ItemForge
                 {
                     BoardNavigationHelper.SyncPlayerSlotAndDice(target);
                     yield return new WaitForSeconds(0.25f);
-                    yield return BoardNavigationHelper.CoTriggerTileArrival(target, lastNode, target == (board != null ? board.CurPlayer : null));
+                    yield return BoardNavigationHelper.CoTriggerTileArrival(target, lastNode, target == (board != null ? board.CurPlayer : null), target == (board != null ? board.CurPlayer : null));
                 }
             }
             finally

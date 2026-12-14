@@ -56,6 +56,7 @@ powershell -ExecutionPolicy Bypass -File pummel_re/ItemForge/Build-ItemForge.ps1
 | `ItemForge.Models.cs` | 30+ 套程序化 Low-Poly 3D 模型库与 `.obj` 外挂加载器 (`models/<id>.obj`) |
 | `ItemForge.NetExtensions.cs` | 共享 3D 材质池 `ForgeMaterialPool`、房主自动分片同步配置、联机拓展包 |
 | `ItemForge.Vault.cs` | 内置加密资产金库 `if_vault.bin` 与字符串解密运行时（开发调试时可被磁盘明文 `items.json` 与 `icons/` 优先覆盖） |
+| `ItemForge.Diagnostics.cs` | 飞行黑匣子诊断日志（`diagnostics.log`，记录最近 400 条玩法轨迹并在 `Ctrl+Shift+F9` / `Ctrl+Shift+F10` 时转储完整现场快照） |
 | `ForgeObfuscator.cs` | 构建期 Mono.Cecil 工具（打包 `if_vault.bin` 及发布态 IL 混淆） |
 | `GenIcons.cs` | 48 张内置 128×128 道具贴纸 PNG 生成器 |
 

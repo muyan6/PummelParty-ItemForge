@@ -13,6 +13,7 @@ import {
   ChevronUp,
   Cpu,
   Download,
+  FileText,
   FolderCheck,
   History,
   MinusCircle,
@@ -37,6 +38,7 @@ interface SyncPanelProps {
   onDetectGamePath: () => Promise<string | null>;
   onImportFromGame: () => Promise<void>;
   onRollback: (backupId: string) => Promise<void>;
+  onExportDiagnostics: () => Promise<void>;
   onGoSettings: () => void;
 }
 
@@ -52,6 +54,7 @@ export function SyncPanel({
   onDetectGamePath,
   onImportFromGame,
   onRollback,
+  onExportDiagnostics,
   onGoSettings,
 }: SyncPanelProps) {
   const [showRawDetails, setShowRawDetails] = useState(false);
@@ -115,6 +118,17 @@ export function SyncPanel({
           >
             <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
             重新检测
+          </button>
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onExportDiagnostics}
+            title="汇总 Mod 飞行黑匣子 (diagnostics.log)、BepInEx 日志与 Unity Player.log（自动脱敏用户名），遇到卡死请按 Ctrl+Shift+F9 脱困后点此导出发群"
+            className="toy-btn inline-flex items-center gap-1.5 rounded-xl bg-[#FFF3CD] px-3.5 py-2 text-xs font-black text-[#181512] disabled:opacity-45"
+          >
+            <FileText className="h-3.5 w-3.5" />
+            导出诊断日志
           </button>
 
           <button

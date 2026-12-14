@@ -8,6 +8,7 @@ export const ForgeConfigSchema = z.object({
   sandboxEnabled: z.boolean().default(false),
   landlordModeEnabled: z.boolean().default(false),
   roamingShopEnabled: z.boolean().default(false),
+  sfxVolume: z.number().min(0).max(1).default(0.55),
   gamePath: z.string().trim().max(300).default(''),
   autoBackup: z.boolean().default(true),
   communityVerifiedPasscodeHash: z.string().max(128).default(''),
@@ -27,6 +28,7 @@ export const GameConfigPayloadSchema = z.object({
   sandboxEnabled: z.boolean().default(false),
   landlordModeEnabled: z.boolean().default(false),
   roamingShopEnabled: z.boolean().default(false),
+  sfxVolume: z.number().min(0).max(1).default(0.55),
 });
 
 export type GameConfigPayload = z.infer<typeof GameConfigPayloadSchema>;

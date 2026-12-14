@@ -200,6 +200,13 @@ export const api = {
       { method: 'POST' }
     ),
 
+  exportDiagnostics: () =>
+    request<{
+      filename: string;
+      content: string;
+      sources: Array<{ name: string; found: boolean; lines: number }>;
+    }>('/api/diagnostics/export'),
+
   getRemoteStatus: () => request<{ status: RemoteStatusResponse }>('/api/remote/status'),
 
   verifyPasscode: (passcode: string) =>

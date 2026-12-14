@@ -40,6 +40,7 @@ export function SettingsPanel({
   const [sandboxEnabled, setSandboxEnabled] = useState(false);
   const [landlordModeEnabled, setLandlordModeEnabled] = useState(false);
   const [roamingShopEnabled, setRoamingShopEnabled] = useState(false);
+  const [sfxVolume, setSfxVolume] = useState(0.55);
   const [gamePath, setGamePath] = useState('');
   const [autoBackup, setAutoBackup] = useState(true);
   const [author, setAuthor] = useState('');
@@ -56,6 +57,7 @@ export function SettingsPanel({
     if (!dirtyFieldsRef.current.has('sandboxEnabled')) setSandboxEnabled(Boolean(config.sandboxEnabled));
     if (!dirtyFieldsRef.current.has('landlordModeEnabled')) setLandlordModeEnabled(Boolean(config.landlordModeEnabled));
     if (!dirtyFieldsRef.current.has('roamingShopEnabled')) setRoamingShopEnabled(Boolean(config.roamingShopEnabled));
+    if (!dirtyFieldsRef.current.has('sfxVolume')) setSfxVolume(typeof config.sfxVolume === 'number' ? config.sfxVolume : 0.55);
     if (!dirtyFieldsRef.current.has('gamePath')) setGamePath(config.gamePath);
     if (!dirtyFieldsRef.current.has('autoBackup')) setAutoBackup(config.autoBackup);
     if (!dirtyFieldsRef.current.has('author')) setAuthor(config.author);
@@ -77,6 +79,7 @@ export function SettingsPanel({
         sandboxEnabled,
         landlordModeEnabled,
         roamingShopEnabled,
+        sfxVolume: Number(sfxVolume.toFixed(2)),
         gamePath: gamePath.trim(),
         autoBackup,
         author: author.trim() || config.author,
@@ -281,6 +284,36 @@ export function SettingsPanel({
                 </button>
               </div>
             </div>
+
+            <div className="flex flex-col gap-3 rounded-xl border-2 border-[#181512] bg-[#FAF6EE] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <div className="text-sm font-black text-[#181512]">
+                  Mod 道具音效音量（当前：{Math.round(sfxVolume * 100)}%{sfxVolume <= 0.001 ? ' · 已静音' : ''}）
+                </div>
+                <div className="text-xs font-medium text-[#5E564E]">
+                  已接入《揍击派对》原生音效混音总线，自动随游戏内主音量/音效设置缩放；如仍觉偏大，可在此进一步调低或拉到 0% 静音（保存并同步后重启游戏生效）。
+                </div>
+              </div>
+              <div className="flex items-center gap-3 shrink-0">
+                <input
+                  id="settings-sfx-volume"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={Math.round(sfxVolume * 100)}
+                  onChange={(e) => {
+                    markDirty('sfxVolume');
+                    setSfxVolume(Number(e.target.value) / 100);
+                  }}
+                  aria-label="Mod 道具音效音量"
+                  className="w-36 accent-[#FF5A36] cursor-pointer"
+                />
+                <span className="font-mono-num w-11 text-right text-xs font-black text-[#181512]">
+                  {Math.round(sfxVolume * 100)}%
+                </span>
+              </div>
+            </div>
           </div>
 
           {/* P1-15: 高级游戏内署名与横幅设置（补齐配置四点一线闭环） */}
@@ -398,6 +431,36 @@ export function SettingsPanel({
                 <p className="mt-1 font-medium text-[#5E564E]">
                   联机时请确保房主与好友版本和道具开关一致；如不一致，开局顶部会自动弹出红条提示具体差异。
                 </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-3 rounded-xl border-2 border-[#181512] bg-[#FAF6EE] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <div className="text-sm font-black text-[#181512]">
+                  Mod 道具音效音量（当前：{Math.round(sfxVolume * 100)}%{sfxVolume <= 0.001 ? ' · 已静音' : ''}）
+                </div>
+                <div className="text-xs font-medium text-[#5E564E]">
+                  已接入《揍击派对》原生音效混音总线，自动随游戏内主音量/音效设置缩放；如仍觉偏大，可在此进一步调低或拉到 0% 静音（保存并同步后重启游戏生效）。
+                </div>
+              </div>
+              <div className="flex items-center gap-3 shrink-0">
+                <input
+                  id="settings-sfx-volume"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={Math.round(sfxVolume * 100)}
+                  onChange={(e) => {
+                    markDirty('sfxVolume');
+                    setSfxVolume(Number(e.target.value) / 100);
+                  }}
+                  aria-label="Mod 道具音效音量"
+                  className="w-36 accent-[#FF5A36] cursor-pointer"
+                />
+                <span className="font-mono-num w-11 text-right text-xs font-black text-[#181512]">
+                  {Math.round(sfxVolume * 100)}%
+                </span>
               </div>
             </div>
           </div>

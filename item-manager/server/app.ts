@@ -602,6 +602,18 @@ export function createApp(deps: AppDependencies): Hono {
     return c.json({ receipt });
   });
 
+  app.get('/api/diagnostics/export', async (c) => {
+    const ws = await storage.readWorkspace();
+    const report = await gameSync.exportDiagnosticsReport(ws.config, ws.items, ws.lastSyncedAt);
+    if (c.req.query('download') === '1') {
+      return c.body(report.content, 200, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${report.filename}"`,
+      });
+    }
+    return c.json(report);
+  });
+
   // ======================== 远端双层热更新与 Q 群暗号校验 ========================
   app.get('/api/remote/status', async (c) => {
     const ws = await storage.readWorkspace();

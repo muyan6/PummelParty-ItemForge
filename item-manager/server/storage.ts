@@ -42,6 +42,7 @@ const DEFAULT_CONFIG: ForgeConfig = ForgeConfigSchema.parse({
   sandboxEnabled: false,
   landlordModeEnabled: false,
   roamingShopEnabled: false,
+  sfxVolume: 0.55,
   gamePath: '',
   autoBackup: true,
   communityVerifiedPasscodeHash: '',
