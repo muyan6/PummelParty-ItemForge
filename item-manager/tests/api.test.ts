@@ -8,6 +8,7 @@ import { WorkspaceStorage } from '../server/storage.js';
 import { GameSyncService } from '../server/gameSync.js';
 import { decodeItemsIfDat, decryptIfPkg, encodeItemsIfDat, encryptIfPkg, isIfPkgBuffer } from '../server/cryptoVault.js';
 import {
+  LOCAL_APP_VERSION,
   RemoteUpdateService,
   assertSafeRedirectHopUrl,
   assertTrustedExternalUrl,
@@ -1257,7 +1258,7 @@ describe('ItemForge Studio Backend API & Contracts', () => {
 
     // GET 接口正常放行
     expect((await tokApp.request('/api/health')).status).toBe(200);
-    expect((await (await tokApp.request('/api/health')).json()).version).toBe('1.2.1');
+    expect((await (await tokApp.request('/api/health')).json()).version).toBe(LOCAL_APP_VERSION);
 
     // 无令牌或错误令牌的写请求被 403 拒绝
     const noTokenRes = await tokApp.request('/api/config', {

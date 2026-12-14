@@ -13,7 +13,7 @@ const payloadSrcDir = path.join(repoRoot, 'ItemForge-Pack', 'payload');
 const shellDir = path.join(managerRoot, 'desktop-shell');
 const webview2Dir = path.join(shellDir, 'webview2');
 const buildTmpDir = path.join(managerRoot, 'build-release');
-const version = '1.2.1';
+const version = '1.2.2';
 const releaseRepoBase = 'https://gitee.com/huasjj/pummel-toybox-release';
 const releaseRoot = path.join(repoRoot, 'release');
 const outDir = path.join(releaseRoot, `ItemForgeStudio-v${version}-win64`);
@@ -436,7 +436,7 @@ async function main() {
   }
   console.log('[gate] Staged installation directory verified: strictly 6 files, 0 plaintext web/icon/json assets.');
 
-  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.2.1_x64-setup.exe)
+  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.2.2_x64-setup.exe)
   const makensis = await resolveMakensis();
   const nsiScript = path.join(shellDir, 'installer.nsi');
   run(
@@ -463,10 +463,11 @@ async function main() {
     modVersion: version,
     releasedAt: new Date().toISOString().slice(0, 10),
     changelog: [
-      'v1.2.1 全链路四层资产与防篡改安全加固：ItemForge.dll 与 ItemForgeStudio.exe 启用 IL 符号与字符串全量加密，48 件内置道具与 48 张默认图标加密内嵌于插件金库',
-      '前端界面编译混淆后直接内嵌于 ItemForgeServer.exe 内存托管，安装目录彻底消除明文 dist/ 与明文 payload/；游戏目录同步改用加密 items.ifdat 并不再铺放 48 张裸图标',
-      '远程热更新包升级为 AES-256-GCM 加密容器（ItemForge-Payload_1.2.1.ifpkg），客户端启动前强制校验核心二进制与载荷 SHA-256，任意 1 字节篡改即拒绝运行',
-      '完整继承 v1.2.0 全部特性：70 种机制底座、1~3 段复合连招、全 48 件专属 Low-Poly 3D 模型、大富翁买地与流动黑市扩展玩法、联机同步与伴生存档',
+      'v1.2.2 重大稳定性修复：彻底根治「飞天摔/强制位移」落到无主收割者领地、大炮格或交互格时与背包界面叠窗卡死的死锁问题',
+      '重写 Ctrl+Shift+F9 强制脱困（单次按下即可真正打断卡死的原生弹窗/交互会话栈并恢复回合操控），新增 Ctrl+Shift+F10 随时留存现场快照',
+      '新增游戏内飞行黑匣子诊断日志（diagnostics.log）与工坊同步页「一键导出诊断日志」按钮（自动汇总并脱敏用户名路径），遇到异常一键发群秒定位',
+      '修复 Mod 道具音效炸耳问题：接入游戏原生 SFX 混音总线自动随主音量/音效设置缩放，并在工坊设置页新增 Mod 道具音效音量滑块（默认 55%，支持 0% 静音）',
+      '同步修复联机客机木马假货无兜底、当前回合玩家被自己道具炸死后回合不推进、高延迟客机提前解锁、切小游戏协程代次隔离与大富翁/黑市弹窗防残留等 6 项深层软锁隐患',
     ],
     appDownloadUrl: `${releaseRepoBase}/releases/download/v${version}/ItemForgeStudio_${version}_x64-setup.exe`,
     appSha256: setupHash,

@@ -15,8 +15,8 @@ import { extractArchiveOrIfPkg } from './cryptoVault.js';
 
 const execFileAsync = promisify(execFile);
 
-export const LOCAL_APP_VERSION = '1.2.1';
-export const LOCAL_MOD_VERSION = '1.2.1';
+export const LOCAL_APP_VERSION = '1.2.2';
+export const LOCAL_MOD_VERSION = '1.2.2';
 export const RELEASE_REPO_BASE = 'https://gitee.com/huasjj/pummel-toybox-release';
 export const DEFAULT_MANIFEST_URL = `${RELEASE_REPO_BASE}/raw/master/latest.json`;
 export const PUMMEL_PARTY_STEAM_APP_ID = '880940';

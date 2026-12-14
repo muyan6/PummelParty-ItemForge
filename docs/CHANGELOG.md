@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-14 — ItemForge Studio v1.2.2（收割者/弹窗卡死根治 + 强制真脱困 + 黑匣子诊断日志 + 音效混音缩放正式版）
+
+- **收割者/交互弹窗卡死根治与 6 项深层防软锁加固（`pummel_re/ItemForge/{ItemForge.cs,ItemForge.BoardModes.cs}`）**：
+  - `CoTriggerTileArrival`：触发任何落格交互前主动关闭残留 `InventoryUI.Hide()`；道具位移落格（含飞天摔 `sky_drop`、彩虹踹飞 `arc_yeet`、弹簧跳跳鞋 `boing_bounce`、传送门/换位等）落入无主收割者格（`IsUnownedReaperNode`）或挂有 `ReaperInteract` / `CannonInteraction` / `BoardPopupActionInteraction` 的格子时统一安全跳过弹窗并记录守卫日志，保留宝箱与武器库正常交互。
+  - `Patch_GameBoardController_EndInteractionSession`：拦截原生结束时安全出栈 `cur.FinishCurrentInteraction()`，杜绝 `IsInInteractionSession` 长期卡满 35 秒。
+  - 联机客机点击「木马山寨假神装」补齐立即关背包与 5 秒超时兜底，普通客机施法等待升级至 5 秒并在收到房主 `MSG_HOST_EXEC_SYNC` / `MSG_CAST_REJECT` 时立即取消兜底；新增 `CoRecoverDeadTurnOwner` 自动推进因自伤死亡导致的停滞回合；新增 `SessionGeneration` 跨场景/切小游戏代次隔离；`BoardModesManager` 大富翁与流动黑市弹窗强绑定 `TurnActionEpoch` 与 `BoardState`。
+- **重写 `Ctrl+Shift+F9` 强制真脱困 & 飞行黑匣子诊断体系（`pummel_re/ItemForge/ItemForge.Diagnostics.cs`、`item-manager/{server/gameSync.ts,server/app.ts,src/components/SyncPanel.tsx}`）**：
+  - 按 `Ctrl+Shift+F9` 先自动转储完整卡死现场快照至明文 `BepInEx\plugins\ItemForge\diagnostics.log`（最近 400 条玩法轨迹，限额 `<= 256 KB`），随后直接关闭背包/弹窗、循环清空卡死的原生 `InteractionSession` 并恢复 `CurPlayer` 回合控制；新增 `Ctrl+Shift+F10` 随时手动留存现场快照。
+  - 工坊同步页新增 **「导出诊断日志」**（`GET /api/diagnostics/export`），自动合并 `diagnostics.log` + `BepInEx\LogOutput.log` + Unity `Player.log` 尾部并脱敏本机用户名路径，一键导出单文件 `.txt`。
+- **Mod 道具音效混音缩放与设置页音量滑块（`ItemForge.cs`、`item-manager/{src/contracts/config.ts,src/components/SettingsPanel.tsx}`）**：
+  - `ChaosVisuals.PlayPitchedClip` 接入原生 `AudioSystem.GetMixerGroup(SoundType.Effect)` 自动跟随游戏主音量/音效设置；配置四点一线新增 `sfxVolume`（默认 `0.55`，`0%–100%` 可调/静音）。
+- **开源协作基建与 v1.2.2 最终验真产物（`release/`，`VERIFIED`）**：
+  - 正式开源于 https://github.com/muyan6/PummelParty-ItemForge （GPL-3.0），配套 `scripts/setup-deps.ps1`、`Build-ItemForge.ps1 -NoObfuscate -Deploy`、`docs/DEVELOPMENT.md`、Bug/PR 模板与 Windows GitHub Actions CI。
+  - `ItemForge.dll`：`518,656 bytes`，SHA-256 `e9bfa591765cfb64fb76af7f2e4bcc6f3dfcc9c60a974e5de2f58b57a1f99791`（`PROTOCOL_VERSION = 10202`）
+  - `ItemForgeStudio_1.2.2_x64-setup.exe`：`24.11 MB` (`25,276,977 bytes`)，SHA-256 `45973f91d083533ed71457154a3f649a435a7cf5c6843f6851355b2e8d6d2341`
+  - `ItemForge-Payload_1.2.2.ifpkg`：`0.97 MB`，SHA-256 `896994943b4fb4c89f403d0d7ffc8050b876ae6f7b60f72f7358ec6c782548fb`
+  - `tsc --noEmit` exit 0、`vitest` **43/43 passed**、隔离静默安装/零裸资源/安全卸载保留用户文件全通。
+
 ## 2026-12-12 — ItemForge Studio v1.2.1（全链路四层防逆向与防篡改安全加固正式版）
 
 - **Layer 1 + Layer 2 游戏端插件与内置资产金库加固（`pummel_re/ItemForge/{ItemForge.Vault.cs,ForgeObfuscator.cs,ItemForge.cs,Build-ItemForge.ps1}`）**：
