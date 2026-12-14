@@ -89,6 +89,7 @@ namespace ItemForge
 
         // EndTurn 无死锁暂停门控与交互弹窗状态
         private static int _completedTurnEpoch = -1;
+        private static int _promptTurnEpoch = -1;
         private static PromptMode _promptMode = PromptMode.None;
         private static BoardPlayer _promptPlayer;
         private static BoardNode _promptNode;
@@ -693,10 +694,12 @@ namespace ItemForge
             _promptPlayer = player;
             _promptNode = node;
             _promptRentPaid = rentPaid;
+            _promptTurnEpoch = BoardNavigationHelper.TurnActionEpoch;
             _clientActionSent = false;
             bool isLocalOwner = player != null && player.GamePlayer != null && player.GamePlayer.IsLocalPlayer && !player.GamePlayer.IsAI;
             // 远端客机超时比本地宽裕 4 秒，防网络抖动提前跳过；若客机掉线房主 15s 兜底继续
             _promptExpiresAt = Time.unscaledTime + (isLocalOwner ? timeoutSec : (timeoutSec + 4f));
+            ForgeDiagnostics.Record("BoardModes", "OpenPrompt mode=" + mode + " player=" + (player != null && player.GamePlayer != null ? player.GamePlayer.Name : "null") + " node=" + (node != null ? node.NodeID : -1) + " epoch=" + _promptTurnEpoch);
             if (isLocalOwner)
             {
                 Cursor.visible = true;
@@ -855,6 +858,7 @@ namespace ItemForge
 
             int epoch = BoardNavigationHelper.TurnActionEpoch;
             _completedTurnEpoch = epoch;
+            ForgeDiagnostics.Record("BoardModes", "ServerCompletePrompt action=" + actionType + " param=" + param + " epoch=" + epoch);
             ClosePrompt();
             BroadcastSync(board, epoch);
 
@@ -876,13 +880,16 @@ namespace ItemForge
             if (_promptMode == PromptMode.None) return;
 
             var board = GameManager.Board;
-            bool invalid = board == null || _promptPlayer == null || board.CurPlayer != _promptPlayer ||
+            bool epochChanged = _promptTurnEpoch != BoardNavigationHelper.TurnActionEpoch;
+            bool invalid = board == null || board.BoardState != GameBoardState.PlayTurns || _promptPlayer == null || board.CurPlayer != _promptPlayer ||
+                           epochChanged ||
                            _promptPlayer.LocalHealth <= 0 || _promptPlayer.PlayerState == BoardPlayerState.Dead ||
                            _promptPlayer.PlayerState == BoardPlayerState.Dying || _promptPlayer.ForceTurnEnd;
 
             if (invalid || Time.unscaledTime >= _promptExpiresAt)
             {
-                if (ZP.Net.NetSystem.IsServer && board != null)
+                ForgeDiagnostics.Record("BoardModes", "PromptAutoClose invalid=" + invalid + " epochChanged=" + epochChanged + " expired=" + (Time.unscaledTime >= _promptExpiresAt));
+                if (!epochChanged && ZP.Net.NetSystem.IsServer && board != null && board.BoardState == GameBoardState.PlayTurns)
                     ServerCompletePrompt(board, _promptPlayer, ACT_SKIP, 0);
                 else
                     ClosePrompt();
@@ -952,6 +959,12 @@ namespace ItemForge
         internal static void DrawHUD()
         {
             if (_promptMode == PromptMode.None || _promptPlayer == null) return;
+            var curBoard = GameManager.Board;
+            if (curBoard == null || curBoard.BoardState != GameBoardState.PlayTurns || curBoard.CurPlayer != _promptPlayer || _promptTurnEpoch != BoardNavigationHelper.TurnActionEpoch)
+            {
+                ClosePrompt();
+                return;
+            }
             bool isLocalOwner = _promptPlayer.GamePlayer != null && _promptPlayer.GamePlayer.IsLocalPlayer && !_promptPlayer.GamePlayer.IsAI;
             int secLeft = Mathf.Max(0, Mathf.CeilToInt(_promptExpiresAt - Time.unscaledTime));
 
