@@ -56,6 +56,7 @@ import { ImportExportModal } from './components/ImportExportModal';
 import { PresetsPanel } from './components/PresetsPanel';
 import { SyncPanel } from './components/SyncPanel';
 import { SettingsPanel } from './components/SettingsPanel';
+import { UpdateModal } from './components/UpdateModal';
 import { WelcomeGuideModal, extractQqGroup } from './components/WelcomeGuideModal';
 
 type NavTab = 'items' | 'presets' | 'sync' | 'settings';
@@ -98,7 +99,9 @@ export function App() {
   const [remoteStatus, setRemoteStatus] = useState<RemoteStatusResponse | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const guideCheckedRef = useRef(false);
+  const updateShownRef = useRef(false);
   const [footerCopied, setFooterCopied] = useState(false);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -139,7 +142,14 @@ export function App() {
     try {
       const res = await api.getRemoteStatus();
       setRemoteStatus(res.status);
-      if (!guideCheckedRef.current) {
+      const hasAnyUpdate = Boolean((res.status.hasAppUpdate || res.status.hasModUpdate) && res.status.remoteManifest);
+      if (hasAnyUpdate) {
+        if (manual || !updateShownRef.current) {
+          updateShownRef.current = true;
+          setUpdateModalOpen(true);
+          setGuideOpen(false);
+        }
+      } else if (!guideCheckedRef.current) {
         guideCheckedRef.current = true;
         // P1-14: 离线或远端暂不可达时，若本地已持久化 64 位暗号哈希则信任老用户，避免断网强弹新手引导
         const localHasVerifiedHash =
@@ -151,9 +161,9 @@ export function App() {
       }
       if (manual) {
         if (res.status.hasAppUpdate) {
-          notify(`发现新版工坊客户端 v${res.status.remoteManifest?.appVersion}，点击顶部横幅即可一键升级！`);
+          notify(`发现新版工坊客户端 v${res.status.remoteManifest?.appVersion}，已弹出升级窗口！`);
         } else if (res.status.hasModUpdate) {
-          notify(`发现新版 Mod 引擎 v${res.status.remoteManifest?.modVersion}，点击顶部横幅可免重装一键热更！`);
+          notify(`发现新版 Mod 引擎 v${res.status.remoteManifest?.modVersion}，已弹出热更新窗口！`);
         } else if (res.status.remoteChecked) {
           notify(`当前已是最新版（工坊 v${res.status.localAppVersion} · Mod v${res.status.localModVersion}）`);
         } else {
@@ -383,11 +393,19 @@ export function App() {
 
   const handleSyncToGame = async () => {
     await runMutation(async () => {
+      const needsDll = Boolean(
+        gameStatus?.bepInExInstalled &&
+          (!gameStatus.pluginInstalled ||
+            gameStatus.diff.runtime.some((entry) => entry.name === 'ItemForge.dll'))
+      );
+      if (needsDll) {
+        await api.deployDll();
+      }
       const res = await api.syncToGame();
       await refreshStatusOnly();
       notify(
-        `磁盘已写入 ${res.receipt.enabledCount} 件道具；` +
-          (res.receipt.readyForGameLaunch ? '启动条件满足，需重启游戏加载。' : `尚未就绪：${res.receipt.degradedReasons.join('；')}`) +
+        `${needsDll ? '已自动升级 Mod 引擎并' : ''}写入 ${res.receipt.enabledCount} 件道具与配置；` +
+          (res.receipt.readyForGameLaunch ? '现已完全就绪，从 Steam 启动游戏即可生效！' : `尚未就绪：${res.receipt.degradedReasons.join('；')}`) +
           (res.receipt.backupId ? `（快照 ${res.receipt.backupId}）` : '')
       );
     });
@@ -423,20 +441,28 @@ export function App() {
     const isInstalled = Boolean(gameStatus?.bepInExInstalled);
     const verLabel = remoteStatus?.localModVersion || '1.2.3';
     const msg = isInstalled
-      ? `将重新部署完整 BepInEx + Doorstop + ItemForge v${verLabel}（81 个文件），如已修改过道具配置可能会提示强制覆盖。继续？`
-      : `将向游戏目录一键安装完整 BepInEx + Doorstop + ItemForge v${verLabel}（含 48 件道具与图标），安装前请确保已退出游戏。继续？`;
+      ? `将重新部署完整 BepInEx + ItemForge v${verLabel} 并自动同步当前全部道具与设置。安装前请确保已退出游戏。继续？`
+      : `将向游戏目录一步到位安装完整 BepInEx + ItemForge v${verLabel} 并自动同步当前道具与设置，装完直接就能开玩！请确保已退出游戏。继续？`;
     if (!window.confirm(msg)) return;
     await runMutation(async () => {
       try {
         const res = await api.installFullMod(false);
         await refreshStatusOnly();
-        notify(`完整安装完成：已校验写入 ${res.receipt.installedFiles} 个文件，从 Steam 启动游戏即可生效`);
+        notify(
+          res.receipt.autoSynced
+            ? `一键安装并同步完成（${res.receipt.installedFiles} 个核心文件 + 当前工作区配置），直接从 Steam 启动游戏即可生效！`
+            : `完整安装完成：已校验写入 ${res.receipt.installedFiles} 个文件，从 Steam 启动游戏即可生效`
+        );
       } catch (err: unknown) {
         if (err instanceof ApiError && err.status === 409 && err.message.includes('已安装文件被修改')) {
-          if (window.confirm(`${err.message}\n\n是否强制覆盖升级到内置最新版？（你的工作区配置不会丢失，升级后可再次点击“写入游戏”）`)) {
+          if (window.confirm(`${err.message}\n\n是否强制覆盖升级并自动同步当前工作区配置？`)) {
             const res = await api.installFullMod(true);
             await refreshStatusOnly();
-            notify(`强制升级完成：已写入 ${res.receipt.installedFiles} 个文件`);
+            notify(
+              res.receipt.autoSynced
+                ? `强制升级并同步完成：已更新全部文件与工作区配置，直接启动游戏即可！`
+                : `强制升级完成：已写入 ${res.receipt.installedFiles} 个文件`
+            );
             return;
           }
         }
@@ -765,7 +791,7 @@ export function App() {
                 className="toy-btn inline-flex items-center gap-1.5 rounded-xl bg-[#00A878] px-4 py-2 text-xs font-black text-white disabled:opacity-45"
               >
                 <Download className="h-4 w-4" />
-                一键安装 Mod
+                一键安装并启用 Mod
               </button>
             ) : gameStatus.inSync && !gameStatus.degradedReason && enabledCount <= MAX_CUSTOM_ENABLED_ITEMS ? (
               <button
@@ -790,8 +816,8 @@ export function App() {
                 {enabledCount > MAX_CUSTOM_ENABLED_ITEMS
                   ? `超限 ${enabledCount}/${MAX_CUSTOM_ENABLED_ITEMS}`
                   : pendingDiffCount > 0
-                    ? `写入游戏 (${pendingDiffCount})`
-                    : '写入游戏'}
+                    ? `一键同步到游戏 (${pendingDiffCount})`
+                    : '一键同步到游戏'}
               </button>
             )}
           </div>
@@ -821,28 +847,15 @@ export function App() {
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {remoteStatus.hasModUpdate && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleApplyModUpdate()}
-                  className="toy-btn inline-flex items-center gap-1.5 rounded-xl bg-[#00A878] px-4 py-2 text-xs font-black text-white disabled:opacity-45"
-                >
-                  {busy ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-                  {busy ? '正在下载并校验 SHA-256...' : updateError ? `重试热更 Mod v${remoteStatus.remoteManifest.modVersion}` : `一键热更 Mod v${remoteStatus.remoteManifest.modVersion}`}
-                </button>
-              )}
-              {remoteStatus.hasAppUpdate && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleApplyAppUpdate()}
-                  className="toy-btn inline-flex items-center gap-1.5 rounded-xl bg-[#FF4D3D] px-4 py-2 text-xs font-black text-white disabled:opacity-45"
-                >
-                  {busy ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-                  {busy ? '正在下载安装包...' : updateError ? `重试升级 v${remoteStatus.remoteManifest.appVersion}` : `下载并覆盖升级 v${remoteStatus.remoteManifest.appVersion}`}
-                </button>
-              )}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setUpdateModalOpen(true)}
+                className="toy-btn inline-flex items-center gap-1.5 rounded-xl bg-[#FF4D3D] px-4 py-2 text-xs font-black text-white disabled:opacity-45"
+              >
+                <Download className="h-3.5 w-3.5" />
+                查看更新并立即升级
+              </button>
             </div>
           </div>
         )}
@@ -1571,6 +1584,28 @@ export function App() {
         onClose={() => setImportModalOpen(false)}
         onImportJson={handleImportJson}
         onNotify={notify}
+      />
+
+      <UpdateModal
+        open={updateModalOpen}
+        remoteStatus={remoteStatus}
+        busy={busy}
+        updateError={updateError}
+        onApplyAppUpdate={handleApplyAppUpdate}
+        onApplyModUpdate={async () => {
+          await handleApplyModUpdate();
+          setUpdateModalOpen(false);
+        }}
+        onDismissTemporarily={() => {
+          setUpdateModalOpen(false);
+          if (!guideCheckedRef.current) {
+            guideCheckedRef.current = true;
+            const localHasVerifiedHash =
+              /^[a-fA-F0-9]{64}$/.test((configRef.current?.communityVerifiedPasscodeHash ?? '').trim());
+            const shouldSkipGuide = Boolean(remoteStatus?.communityVerified || (!remoteStatus?.remoteChecked && localHasVerifiedHash));
+            if (!shouldSkipGuide) setGuideOpen(true);
+          }
+        }}
       />
 
       <WelcomeGuideModal

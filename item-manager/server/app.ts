@@ -575,7 +575,12 @@ export function createApp(deps: AppDependencies): Hono {
       // Optional JSON body
     }
     const ws = await storage.readWorkspace();
-    const receipt = await gameSync.installFullMod(ws.config, { force });
+    const receipt = await gameSync.installFullMod(ws.config, { force, syncItems: ws.items });
+    if (receipt.autoSynced) {
+      await storage.mutateWorkspace((draft) => {
+        draft.lastSyncedAt = new Date().toISOString();
+      });
+    }
     return c.json({ receipt });
   });
 

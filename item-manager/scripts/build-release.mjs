@@ -471,6 +471,7 @@ async function main() {
     appSha256: setupHash,
     payloadDownloadUrl: `${releaseRepoBase}/releases/download/v${version}/ItemForge-Payload_${version}.ifpkg`,
     payloadSha256: payloadPkgHash,
+    forceUpdate: true,
     community: {
       qqGroup: '903635610',
       joinUrl: 'https://qm.qq.com/q/9zBi43SJLG',

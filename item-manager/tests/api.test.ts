@@ -945,12 +945,12 @@ describe('ItemForge Studio Backend API & Contracts', () => {
     expect(inst1.status).toBe(200);
     expect((await inst1.json()).receipt.installedFiles).toBe(6);
 
-    // 同步后验证 config.json 含 sandboxEnabled: true
-    expect((await isoApp.request('/api/game/sync', { method: 'POST' })).status).toBe(200);
+    // 一步到位安装后无需额外调用 sync，游戏 config.json 已直接含 sandboxEnabled: true
     const writtenCfg = JSON.parse(await fs.readFile(path.join(isoGame, 'BepInEx', 'plugins', 'ItemForge', 'config.json'), 'utf8'));
     expect(writtenCfg.sandboxEnabled).toBe(true);
 
-    // 未传 force 时，因 items.json/config.json 已被同步修改，完整升级与卸载均应 409 保护
+    // 后续若游戏目录文件被外部/用户修改，未传 force 时完整升级与卸载仍应 409 保护
+    await fs.writeFile(path.join(isoGame, 'BepInEx', 'plugins', 'ItemForge', 'config.json'), '{"sandboxEnabled":false,"author":"edited"}', 'utf8');
     expect((await isoApp.request('/api/game/install-full', { method: 'POST', body: JSON.stringify({ force: false }) })).status).toBe(409);
     expect((await isoApp.request('/api/game/uninstall-full', { method: 'POST', body: JSON.stringify({ force: false }) })).status).toBe(409);
 
@@ -1509,5 +1509,68 @@ describe('ItemForge Studio Backend API & Contracts', () => {
     const dlRes = await app.request('/api/diagnostics/export?download=1');
     expect(dlRes.status).toBe(200);
     expect(dlRes.headers.get('content-disposition')).toContain('attachment; filename="ItemForge-Diagnostics-');
+  });
+
+  it('一步到位安装闭环：加固模式 install-full 自动同步 items.ifdat 与自定义配置，无需再点第二遍写入即 inSync=true', async () => {
+    const oneRoot = path.join(tmpRoot, 'one-step-install');
+    const onePayload = path.join(oneRoot, 'payload');
+    const oneGame = path.join(oneRoot, 'game');
+    const oneData = path.join(oneRoot, 'data');
+
+    await fs.mkdir(path.join(onePayload, 'BepInEx', 'core'), { recursive: true });
+    await fs.mkdir(path.join(onePayload, 'ItemForge'), { recursive: true });
+    const dllBuf = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(128, 0x66), Buffer.from('ItemForge v1.2.3', 'utf8')]);
+    await fs.writeFile(path.join(onePayload, 'winhttp.dll'), dllBuf);
+    await fs.writeFile(path.join(onePayload, 'BepInEx', 'core', 'BepInEx.dll'), dllBuf);
+    await fs.writeFile(path.join(onePayload, 'ItemForge', 'ItemForge.dll'), dllBuf);
+    await fs.writeFile(
+      path.join(onePayload, 'ItemForge', 'config.json'),
+      JSON.stringify({ author: '春风肩上停', communityText: 't', creditSuffix: '', banner: true, sandboxEnabled: false, landlordModeEnabled: false, roamingShopEnabled: false, sfxVolume: 0.55 })
+    );
+
+    await fs.mkdir(oneGame, { recursive: true });
+    await fs.writeFile(path.join(oneGame, 'PummelParty.exe'), 'exe');
+
+    const oneStorage = new WorkspaceStorage({ dataDir: oneData });
+    const oneSync = new GameSyncService(oneStorage, {
+      bundledDllPath: path.join(onePayload, 'ItemForge', 'ItemForge.dll'),
+      bundledPayloadDir: onePayload,
+    });
+    const oneApp = createApp({ storage: oneStorage, gameSync: oneSync });
+
+    // 先在工坊改好游戏目录、大富翁开关与音效音量
+    await oneApp.request('/api/config', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gamePath: oneGame, landlordModeEnabled: true, sfxVolume: 0.35 }),
+    });
+
+    // 仅点一次 install-full，不调用 /api/game/sync
+    const installRes = await oneApp.request('/api/game/install-full', { method: 'POST' });
+    expect(installRes.status).toBe(200);
+    const installJson = (await installRes.json()) as { receipt: { ok: boolean; autoSynced: boolean } };
+    expect(installJson.receipt.autoSynced).toBe(true);
+
+    // 紧接着查状态：必须直接 inSync=true & synchronizationReady=true，且游戏 config.json 已带用户刚改的 0.35 音量！
+    const statusJson = (await (await oneApp.request('/api/game/status')).json()) as {
+      status: { inSync: boolean; synchronizationReady: boolean; diff: { added: unknown[]; modified: unknown[]; runtime: unknown[] } };
+    };
+    expect(statusJson.status.inSync).toBe(true);
+    expect(statusJson.status.synchronizationReady).toBe(true);
+    expect(statusJson.status.diff.runtime).toEqual([]);
+
+    const gameCfg = JSON.parse(
+      await fs.readFile(path.join(oneGame, 'BepInEx', 'plugins', 'ItemForge', 'config.json'), 'utf8')
+    ) as { landlordModeEnabled: boolean; sfxVolume: number };
+    expect(gameCfg.landlordModeEnabled).toBe(true);
+    expect(gameCfg.sfxVolume).toBeCloseTo(0.35, 2);
+
+    // 且因为 manifest 同步刷新了哈希，直接非强制安全卸载仍返回 200（无 409 误拦）
+    const uninstRes = await oneApp.request('/api/game/uninstall-full', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ force: false }),
+    });
+    expect(uninstRes.status).toBe(200);
   });
 });

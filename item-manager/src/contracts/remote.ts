@@ -28,6 +28,7 @@ export const RemoteReleaseManifestSchema = z.object({
   appSha256: z.string().trim().optional().default(''),
   payloadDownloadUrl: z.string().trim().optional().default(''),
   payloadSha256: z.string().trim().optional().default(''),
+  forceUpdate: z.boolean().optional().default(true),
   community: RemoteCommunitySchema.optional(),
 });
 

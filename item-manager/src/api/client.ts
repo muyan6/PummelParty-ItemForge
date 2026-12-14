@@ -183,7 +183,7 @@ export const api = {
     }),
 
   installFullMod: (force = false) =>
-    request<{ receipt: { ok: boolean; installedFiles: number; targetRoot: string } }>(
+    request<{ receipt: { ok: boolean; installedFiles: number; targetRoot: string; autoSynced?: boolean } }>(
       '/api/game/install-full',
       { method: 'POST', body: JSON.stringify({ force }) }
     ),

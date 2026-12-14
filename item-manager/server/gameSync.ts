@@ -1042,8 +1042,11 @@ export class GameSyncService {
     return out;
   }
 
-  /** 一键完整安装 BepInEx + Doorstop + ItemForge 完整载荷（与 ItemForge-Pack/install.ps1 清单 100% 互通） */
-  async installFullMod(config: ForgeConfig, options?: { force?: boolean }): Promise<{ ok: boolean; installedFiles: number; targetRoot: string }> {
+  /** 一键完整安装 BepInEx + Doorstop + ItemForge 完整载荷，并自动同步当前工作区道具与设置（一步到位直接就绪） */
+  async installFullMod(
+    config: ForgeConfig,
+    options?: { force?: boolean; syncItems?: ItemDefinition[] }
+  ): Promise<{ ok: boolean; installedFiles: number; targetRoot: string; autoSynced: boolean }> {
     if (!config.gamePath.trim()) throw new InvalidOperationError('游戏目录未配置，无法安装');
     const paths = resolveGamePluginPaths(config.gamePath);
     if (!(await existsSafe(paths.exePath))) {
@@ -1117,6 +1120,83 @@ export class GameSyncService {
         }
       }
 
+      // 一步到位闭环：在安装底座的同时直接同步当前工作区的道具载荷、当前设置与自定义图标，装完即 inSync=true
+      let autoSynced = false;
+      const syncItems = options?.syncItems;
+      if (syncItems && syncItems.length > 0) {
+        const enabledItems = syncItems.filter((i) => i.enabled);
+        if (enabledItems.length <= MAX_CUSTOM_ENABLED_ITEMS) {
+          const hardened = await this.isHardenedVaultPayload();
+          const itemsSerialized = JSON.stringify(enabledItems.map(toGameItemPayload), null, 2);
+          const gameConfig = GameConfigPayloadSchema.parse({
+            author: config.author,
+            communityText: config.communityText,
+            creditSuffix: config.creditSuffix,
+            banner: config.banner,
+            sandboxEnabled: config.sandboxEnabled,
+            landlordModeEnabled: config.landlordModeEnabled,
+            roamingShopEnabled: config.roamingShopEnabled,
+            sfxVolume: config.sfxVolume,
+          });
+          const configBuf = Buffer.from(JSON.stringify(gameConfig, null, 2), 'utf8');
+          const upsertManagedFile = (targetAbs: string, relTarget: string, contentBuf: Buffer) => {
+            const idx = changes.findIndex((c) => c.target.toLowerCase() === targetAbs.toLowerCase());
+            if (idx >= 0) changes[idx] = { target: targetAbs, content: contentBuf };
+            else changes.push({ target: targetAbs, content: contentBuf });
+            const mIdx = manifestFiles.findIndex((f) => f.path.toLowerCase() === relTarget.toLowerCase());
+            if (mIdx >= 0) {
+              manifestFiles[mIdx] = {
+                ...manifestFiles[mIdx],
+                sha256: sha256(contentBuf),
+                length: contentBuf.byteLength,
+              };
+            }
+          };
+
+          upsertManagedFile(paths.configJsonPath, 'BepInEx\\plugins\\ItemForge\\config.json', configBuf);
+          if (hardened) {
+            const ifdatBuf = encodeItemsIfDat(itemsSerialized);
+            changes.push({ target: paths.itemsIfDatPath, content: ifdatBuf });
+            if (await existsSafe(paths.itemsJsonPath)) {
+              changes.push({ target: paths.itemsJsonPath, content: null });
+            }
+          } else {
+            const itemsBuf = Buffer.from(itemsSerialized, 'utf8');
+            upsertManagedFile(paths.itemsJsonPath, 'BepInEx\\plugins\\ItemForge\\items.json', itemsBuf);
+          }
+
+          const syncedIcons: string[] = [];
+          const customIcons: string[] = [];
+          for (const item of enabledItems) {
+            const source = await this.resolveIcon(item.id);
+            if (source) {
+              const name = `${item.id}.png`;
+              syncedIcons.push(name);
+              if (source.custom) customIcons.push(name);
+              upsertManagedFile(
+                path.join(paths.iconsDir, name),
+                `BepInEx\\plugins\\ItemForge\\icons\\${name}`,
+                source.content
+              );
+            }
+          }
+          changes.push({
+            target: path.join(paths.pluginDir, '.itemforge-sync-manifest.json'),
+            content: JSON.stringify(
+              {
+                format: 1,
+                updatedAt: new Date().toISOString(),
+                icons: syncedIcons.sort(),
+                customIcons: customIcons.sort(),
+              },
+              null,
+              2
+            ),
+          });
+          autoSynced = true;
+        }
+      }
+
       const newManifest: InstallManifest = {
         format: 1,
         package: 'ItemForge',
@@ -1129,7 +1209,7 @@ export class GameSyncService {
       });
 
       await commitFileChanges(this.storage, paths.normalized, changes, '.itemforge-transaction.json');
-      return { ok: true, installedFiles: payloadEntries.length, targetRoot: paths.normalized };
+      return { ok: true, installedFiles: payloadEntries.length, targetRoot: paths.normalized, autoSynced };
     });
   }
 

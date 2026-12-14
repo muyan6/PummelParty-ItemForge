@@ -147,10 +147,14 @@ export function SyncPanel({
               type="button"
               disabled={busy}
               onClick={onInstallFull}
-              className="toy-btn inline-flex items-center gap-1.5 rounded-xl bg-[#00A878] px-3.5 py-2 text-xs font-black text-white"
+              className={`toy-btn inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-black ${
+                isFirstTimeInstall
+                  ? 'bg-[#00A878] text-white'
+                  : 'bg-white text-[#181512]'
+              }`}
             >
               <Download className="h-3.5 w-3.5" />
-              {status.bepInExInstalled ? '重装/升级完整 Mod' : '一键完整安装 Mod'}
+              {isFirstTimeInstall ? '一键安装并启用 Mod' : '重装/修复 Mod 底座'}
             </button>
           )}
 
@@ -166,28 +170,30 @@ export function SyncPanel({
             </button>
           )}
 
-          <button
-            type="button"
-            disabled={busy || !status.gamePathValid || slotOverflow || isFirstTimeInstall}
-            onClick={onSync}
-            title={
-              isFirstTimeInstall
-                ? '首次使用请先点击左侧绿色「一键完整安装 Mod」'
-                : slotOverflow
+          {!isFirstTimeInstall && (
+            <button
+              type="button"
+              disabled={busy || !status.gamePathValid || slotOverflow}
+              onClick={onSync}
+              title={
+                slotOverflow
                   ? `已启用 ${status.workspaceEnabledCount} 件，超过游戏自定义上限 ${MAX_CUSTOM_ENABLED_ITEMS} 件`
-                  : undefined
-            }
-            className="toy-btn inline-flex items-center gap-2 rounded-xl bg-[#FFBE0B] px-5 py-2 text-xs font-black text-[#181512] disabled:opacity-45"
-          >
-            <UploadCloud className="h-4 w-4" />
-            {isFirstTimeInstall
-              ? '请先安装 Mod'
-              : slotOverflow
+                  : needsDllUpgrade
+                    ? '将自动升级最新版引擎 DLL 并同步全部道具与配置到游戏目录'
+                    : undefined
+              }
+              className="toy-btn inline-flex items-center gap-2 rounded-xl bg-[#FFBE0B] px-5 py-2 text-xs font-black text-[#181512] disabled:opacity-45"
+            >
+              <UploadCloud className="h-4 w-4" />
+              {slotOverflow
                 ? `槽位超限 (${status.workspaceEnabledCount}/${MAX_CUSTOM_ENABLED_ITEMS})`
-                : totalChanges > 0
-                  ? `写入游戏 (${totalChanges} 处变更)`
-                  : '重新写入游戏'}
-          </button>
+                : needsDllUpgrade
+                  ? `一键同步并升级引擎 (${totalChanges})`
+                  : totalChanges > 0
+                    ? `一键同步到游戏 (${totalChanges} 处变更)`
+                    : '重新同步到游戏'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -280,7 +286,7 @@ export function SyncPanel({
                 className="toy-btn inline-flex items-center gap-1.5 rounded-xl bg-[#00A878] px-4 py-2 text-xs font-black text-white"
               >
                 <Download className="h-3.5 w-3.5" />
-                一键完整安装 Mod
+                一键安装并启用 Mod
               </button>
             )}
             <button
@@ -366,7 +372,7 @@ export function SyncPanel({
             </h2>
             <p className="text-xs font-bold text-[#5E564E]">
               {isFirstTimeInstall
-                ? `游戏尚未安装 Mod：点击上方绿色「一键完整安装 Mod」即可自动补齐 BepInEx、引擎 DLL 与 ${status.workspaceEnabledCount} 件道具/图标。`
+                ? `游戏尚未安装 Mod：点击上方绿色「一键安装并启用 Mod」即可一步装齐 BepInEx、引擎 DLL 与当前 ${status.workspaceEnabledCount} 件道具/设置，装完直接开玩。`
                 : `不变 ${status.diff.unchangedCount} 件 · 新增 ${status.diff.added.length} 件 · 修改 ${status.diff.modified.length} 件 · 移除 ${status.diff.removed.length} 件 · 环境与文件 ${status.diff.runtime.length} 项`}
             </p>
           </div>
