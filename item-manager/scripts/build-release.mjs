@@ -13,7 +13,7 @@ const payloadSrcDir = path.join(repoRoot, 'ItemForge-Pack', 'payload');
 const shellDir = path.join(managerRoot, 'desktop-shell');
 const webview2Dir = path.join(shellDir, 'webview2');
 const buildTmpDir = path.join(managerRoot, 'build-release');
-const version = '1.2.3';
+const version = '1.2.4';
 const releaseRepoBase = 'https://gitee.com/huasjj/pummel-toybox-release';
 const releaseRoot = path.join(repoRoot, 'release');
 const outDir = path.join(releaseRoot, `ItemForgeStudio-v${version}-win64`);
@@ -436,7 +436,7 @@ async function main() {
   }
   console.log('[gate] Staged installation directory verified: strictly 6 files, 0 plaintext web/icon/json assets.');
 
-  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.2.3_x64-setup.exe)
+  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.2.4_x64-setup.exe)
   const makensis = await resolveMakensis();
   const nsiScript = path.join(shellDir, 'installer.nsi');
   run(
@@ -463,9 +463,9 @@ async function main() {
     modVersion: version,
     releasedAt: new Date().toISOString().slice(0, 10),
     changelog: [
-      'v1.2.3 紧急热修复：修复旧版客户端内点击「下载新版客户端」时，NSIS 安装脚本 taskkill /T 误杀自身进程树导致闪退并只留下空文件夹的致命 Bug，同时改为经系统桌面外壳脱钩拉起安装程序',
-      '完整包含 v1.2.2 全部稳定性与体验升级：根治飞天摔/强制位移落入无主收割者领地/大炮格卡死、重写 Ctrl+Shift+F9 强制真脱困 + Ctrl+Shift+F10 留证',
-      '内置游戏飞行黑匣子诊断日志（diagnostics.log）与工坊同步页「导出诊断日志」一键脱敏导出；接入原生 SFX 混音总线并新增 Mod 道具音效音量滑块（默认 55%，可调至 0% 静音）',
+      'v1.2.4 体验大升级：彻底合并「安装 Mod」与「写入游戏」两步流程——首次点「一键安装并启用 Mod」直接同步加密道具与配置，装完即变绿「已就绪 · 去 Steam 启动」；后续点「一键同步到游戏」也会自动顺带升级旧版引擎 DLL',
+      '新增启动居中高对比度强更弹窗（UpdateModal）：检测到新版本立刻在屏幕中央弹出更新亮点与一键升级按钮（支持 latest.json forceUpdate），不再错过重要 Bug 修复',
+      '完整继承 v1.2.3 全部稳定性修复：修复客户端覆盖升级空目录 Bug、根治收割者/大炮格卡死、重写 Ctrl+Shift+F9 强制真脱困 + 黑匣子诊断日志一键导出、接入原生 SFX 混音总线与 Mod 音效音量滑块',
     ],
     appDownloadUrl: `${releaseRepoBase}/releases/download/v${version}/ItemForgeStudio_${version}_x64-setup.exe`,
     appSha256: setupHash,

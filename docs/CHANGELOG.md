@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-14 — ItemForge Studio v1.2.4（一步到位安装同步闭环 + 启动居中强更弹窗）
+
+- **彻底合并「安装 Mod」与「写入游戏」两步流程（`item-manager/{server/gameSync.ts,server/app.ts,src/App.tsx,src/components/SyncPanel.tsx}`）**：
+  - `POST /api/game/install-full` 在部署 BepInEx + `ItemForge.dll` 的同一次原子事务内自动同步当前工作区道具载荷（加固态加密 `items.ifdat` / 开发态 `items.json`）、当前设置 `config.json`（含音效音量与扩展模式开关）与自定义 PNG 图标，并同步刷新 `.itemforge-manifest.json` 哈希；首次点 **「一键安装并启用 Mod」** 装完直接 `inSync = true` 变绿 **「已就绪 · 去 Steam 启动」**，不再要求再点第二遍写入。
+  - 已安装态点击 **「一键同步到游戏」** 时若检测到游戏内 `ItemForge.dll` 落后，自动先升级 DLL 再同步道具配置，一次点击全对齐。
+- **新增启动居中强更模态弹窗（`item-manager/{src/components/UpdateModal.tsx,src/contracts/remote.ts,scripts/build-release.mjs}`）**：
+  - `latest.json` 契约新增 `forceUpdate`（默认 `true`）；启动或手动检查更新发现新版客户端或 Mod 时，在屏幕正中央弹出高对比度红底模态强更弹窗（优先于新手引导弹窗，拦截 `Esc` 误关，展示 `当前版本 → 最新版本` 与全部更新亮点，提供一键下载升级、错误重试与底部低权重逃生口）。
+- **v1.2.4 最终验真产物（`release/`，`VERIFIED`）**：
+  - `ItemForge.dll`：`518,656 bytes`，SHA-256 `f81d941eca5af79169d92f3355a9ba55c2347b14b964553399df807132cd9b11`（`PROTOCOL_VERSION = 10204`）
+  - `ItemForgeStudio_1.2.4_x64-setup.exe`：`24.12 MB` (`25,287,327 bytes`)，SHA-256 `f411691a05d3afaddd084fbd5972f2a5bad84b2bf6cd51d65f95e86d6cba7856`
+  - `ItemForge-Payload_1.2.4.ifpkg`：`0.97 MB`，SHA-256 `b1a1f7a99d8ee970d79d5ebf8609a7a7b2e4e660c44651f5365c839560b329b0`
+  - `tsc --noEmit` exit 0、`vitest` **44/44 passed**、隔离静默安装 6 受管文件 + `uninstall.exe` 零明文泄漏与安全卸载全通。
+
 ## 2026-12-14 — ItemForge Studio v1.2.3（紧急修复：客户端内一键升级安装器进程树自杀空目录 Bug）
 
 - **热修复客户端内覆盖升级闪退留空目录问题（`item-manager/desktop-shell/installer.nsi`、`item-manager/server/remoteUpdate.ts`）**：
