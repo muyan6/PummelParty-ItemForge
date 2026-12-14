@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-14 — ItemForge Studio v1.2.3（紧急修复：客户端内一键升级安装器进程树自杀空目录 Bug）
+
+- **热修复客户端内覆盖升级闪退留空目录问题（`item-manager/desktop-shell/installer.nsi`、`item-manager/server/remoteUpdate.ts`）**：
+  - 根因：从旧版 `ItemForgeStudio.exe` → `ItemForgeServer.exe` 内点击「下载新版客户端」拉起安装程序时，安装程序位于旧客户端进程树下；原 NSIS 脚本先 `SetOutPath "$INSTDIR"` 建出空目录后执行 `taskkill /F /IM ItemForgeStudio.exe /T`，`/T` 终止整棵进程树导致安装程序当场误杀自身，后续释放文件未执行，原地只剩空文件夹。
+  - 修复：`installer.nsi` 安装与卸载段均移除 `/T`，改为先精准结束 `ItemForgeStudio.exe` 与 `ItemForgeServer.exe` 再 `SetOutPath` 释放文件；`remoteUpdate.ts` 在 Windows 下改为通过系统外壳 `explorer.exe` 脱钩拉起安装程序，彻底脱离旧客户端进程树。
+- **v1.2.3 最终验真产物（`release/`，`VERIFIED`）**：
+  - `ItemForge.dll`：`518,656 bytes`，SHA-256 `dda116db6cad7ce69f90989af1b0096e32e6502bbfc2feea5b77ace6b86190f9`（`PROTOCOL_VERSION = 10203`）
+  - `ItemForgeStudio_1.2.3_x64-setup.exe`：`24.10 MB` (`25,266,761 bytes`)，SHA-256 `118b40055b139da2bd35b3a1faf7fe36d617c606c0fa672c3adf07ec143dfbe0`
+  - `ItemForge-Payload_1.2.3.ifpkg`：`0.97 MB`，SHA-256 `fee71b7e64408354c3d2d64ded3c85b74ef6366dcc8760656aef9e4cf0647445`
+  - 实机进程树回归验证通过：由运行中的模拟 `ItemForgeStudio.exe` 直接作为父进程拉起 `ItemForgeStudio_1.2.3_x64-setup.exe /S /D=<隔离目录>`，确认旧父进程被精准终止、安装器完整存活并释放全部 6 受管文件 + `uninstall.exe`（0 明文泄漏）、静默卸载完整保留无关文件。
+
 ## 2026-12-14 — ItemForge Studio v1.2.2（收割者/弹窗卡死根治 + 强制真脱困 + 黑匣子诊断日志 + 音效混音缩放正式版）
 
 - **收割者/交互弹窗卡死根治与 6 项深层防软锁加固（`pummel_re/ItemForge/{ItemForge.cs,ItemForge.BoardModes.cs}`）**：

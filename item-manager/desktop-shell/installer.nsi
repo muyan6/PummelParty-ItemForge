@@ -1,11 +1,11 @@
-; ItemForge Studio v1.2.2 NSIS Single-File Installer (Unicode)
+; ItemForge Studio v1.2.3 NSIS Single-File Installer (Unicode)
 Unicode true
 SetCompressor /SOLID lzma
 
 !include "MUI2.nsh"
 
 !define APP_NAME "ItemForge Studio"
-!define APP_VERSION "1.2.2"
+!define APP_VERSION "1.2.3"
 !define APP_PUBLISHER "ItemForge"
 !define APP_EXE "ItemForgeStudio.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ItemForgeStudio"
@@ -33,12 +33,12 @@ RequestExecutionLevel user
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
 Section "MainSection" SEC01
-  SetOutPath "$INSTDIR"
+  ; 精准关闭旧版客户端与后端（严禁带 /T 杀进程树，否则从旧客户端内点击更新拉起的安装器会把自己误杀，留下空目录！）
+  nsExec::ExecToLog 'taskkill /F /IM ItemForgeStudio.exe'
+  nsExec::ExecToLog 'taskkill /F /IM ItemForgeServer.exe'
+  Sleep 800
 
-  ; 如果旧实例正在运行，先温和退出并等待文件句柄释放
-  nsExec::ExecToLog 'taskkill /F /IM ItemForgeStudio.exe /T'
-  nsExec::ExecToLog 'taskkill /F /IM ItemForgeServer.exe /T'
-  Sleep 600
+  SetOutPath "$INSTDIR"
 
   ; 覆盖升级时清除旧版本遗留的明文前端与明文载荷目录
   RMDir /r "$INSTDIR\resources\dist"
@@ -66,9 +66,9 @@ Section "MainSection" SEC01
 SectionEnd
 
 Section "Uninstall"
-  nsExec::ExecToLog 'taskkill /F /IM ItemForgeStudio.exe /T'
-  nsExec::ExecToLog 'taskkill /F /IM ItemForgeServer.exe /T'
-  Sleep 600
+  nsExec::ExecToLog 'taskkill /F /IM ItemForgeStudio.exe'
+  nsExec::ExecToLog 'taskkill /F /IM ItemForgeServer.exe'
+  Sleep 800
 
   Delete "$DESKTOP\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"

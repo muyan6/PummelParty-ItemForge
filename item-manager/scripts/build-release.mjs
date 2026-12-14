@@ -13,7 +13,7 @@ const payloadSrcDir = path.join(repoRoot, 'ItemForge-Pack', 'payload');
 const shellDir = path.join(managerRoot, 'desktop-shell');
 const webview2Dir = path.join(shellDir, 'webview2');
 const buildTmpDir = path.join(managerRoot, 'build-release');
-const version = '1.2.2';
+const version = '1.2.3';
 const releaseRepoBase = 'https://gitee.com/huasjj/pummel-toybox-release';
 const releaseRoot = path.join(repoRoot, 'release');
 const outDir = path.join(releaseRoot, `ItemForgeStudio-v${version}-win64`);
@@ -436,7 +436,7 @@ async function main() {
   }
   console.log('[gate] Staged installation directory verified: strictly 6 files, 0 plaintext web/icon/json assets.');
 
-  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.2.2_x64-setup.exe)
+  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.2.3_x64-setup.exe)
   const makensis = await resolveMakensis();
   const nsiScript = path.join(shellDir, 'installer.nsi');
   run(
@@ -463,11 +463,9 @@ async function main() {
     modVersion: version,
     releasedAt: new Date().toISOString().slice(0, 10),
     changelog: [
-      'v1.2.2 重大稳定性修复：彻底根治「飞天摔/强制位移」落到无主收割者领地、大炮格或交互格时与背包界面叠窗卡死的死锁问题',
-      '重写 Ctrl+Shift+F9 强制脱困（单次按下即可真正打断卡死的原生弹窗/交互会话栈并恢复回合操控），新增 Ctrl+Shift+F10 随时留存现场快照',
-      '新增游戏内飞行黑匣子诊断日志（diagnostics.log）与工坊同步页「一键导出诊断日志」按钮（自动汇总并脱敏用户名路径），遇到异常一键发群秒定位',
-      '修复 Mod 道具音效炸耳问题：接入游戏原生 SFX 混音总线自动随主音量/音效设置缩放，并在工坊设置页新增 Mod 道具音效音量滑块（默认 55%，支持 0% 静音）',
-      '同步修复联机客机木马假货无兜底、当前回合玩家被自己道具炸死后回合不推进、高延迟客机提前解锁、切小游戏协程代次隔离与大富翁/黑市弹窗防残留等 6 项深层软锁隐患',
+      'v1.2.3 紧急热修复：修复旧版客户端内点击「下载新版客户端」时，NSIS 安装脚本 taskkill /T 误杀自身进程树导致闪退并只留下空文件夹的致命 Bug，同时改为经系统桌面外壳脱钩拉起安装程序',
+      '完整包含 v1.2.2 全部稳定性与体验升级：根治飞天摔/强制位移落入无主收割者领地/大炮格卡死、重写 Ctrl+Shift+F9 强制真脱困 + Ctrl+Shift+F10 留证',
+      '内置游戏飞行黑匣子诊断日志（diagnostics.log）与工坊同步页「导出诊断日志」一键脱敏导出；接入原生 SFX 混音总线并新增 Mod 道具音效音量滑块（默认 55%，可调至 0% 静音）',
     ],
     appDownloadUrl: `${releaseRepoBase}/releases/download/v${version}/ItemForgeStudio_${version}_x64-setup.exe`,
     appSha256: setupHash,

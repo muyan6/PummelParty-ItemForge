@@ -15,8 +15,8 @@ import { extractArchiveOrIfPkg } from './cryptoVault.js';
 
 const execFileAsync = promisify(execFile);
 
-export const LOCAL_APP_VERSION = '1.2.2';
-export const LOCAL_MOD_VERSION = '1.2.2';
+export const LOCAL_APP_VERSION = '1.2.3';
+export const LOCAL_MOD_VERSION = '1.2.3';
 export const RELEASE_REPO_BASE = 'https://gitee.com/huasjj/pummel-toybox-release';
 export const DEFAULT_MANIFEST_URL = `${RELEASE_REPO_BASE}/raw/master/latest.json`;
 export const PUMMEL_PARTY_STEAM_APP_ID = '880940';
@@ -344,7 +344,7 @@ export class RemoteUpdateService {
     return { modVersion: manifest.modVersion, extractedDir: extractDir, dllPath };
   }
 
-  /** 下载并校验新版主程序安装器 (.exe)，拉起覆盖安装 */
+  /** 下载并校验新版主程序安装器 (.exe)，通过系统外壳脱钩拉起覆盖安装（脱离旧客户端进程树） */
   async downloadAndLaunchAppUpdate(): Promise<{ appVersion: string; installerPath: string }> {
     const manifest = this.cachedManifest;
     if (!manifest) throw new InvalidOperationError('尚未获取到远端版本清单，请先点击检查更新');
@@ -353,8 +353,13 @@ export class RemoteUpdateService {
     }
     const installerPath = path.join(os.tmpdir(), `ItemForgeStudio_${manifest.appVersion}_x64-setup.exe`);
     await this.downloadVerifiedFile(manifest.appDownloadUrl, manifest.appSha256, installerPath);
-    const child = spawn(installerPath, [], { detached: true, stdio: 'ignore' });
-    child.unref();
+    if (process.platform === 'win32') {
+      const child = spawn('explorer.exe', [installerPath], { detached: true, stdio: 'ignore' });
+      child.unref();
+    } else {
+      const child = spawn(installerPath, [], { detached: true, stdio: 'ignore' });
+      child.unref();
+    }
     return { appVersion: manifest.appVersion, installerPath };
   }
 }
