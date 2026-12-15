@@ -102,6 +102,15 @@ if ($mainSrc -match 'Patch_ItemList_GetRandomItem[\s\S]{0,2000}GameManager\.rand
 if ($mainSrc -notmatch 'if \(ZP\.Net\.NetSystem\.IsServer\)\s*kc\.SpawnKeys') {
     throw '[StaticGate] CoKeyRain kc.SpawnKeys must be guarded by ZP.Net.NetSystem.IsServer'
 }
+if ($mainSrc -notmatch 'Patch_BoardPlayer_Move[\s\S]{0,1600}ForgeRand\.BeginSeed[\s\S]{0,400}ModifyMoveSteps') {
+    throw '[StaticGate] Patch_BoardPlayer_Move must wrap TurnStatusManager.ModifyMoveSteps in deterministic ForgeRand.BeginSeed'
+}
+if ($mainSrc -notmatch 'typeof\(Patch_BoardPlayer_ChooseDirection\)') {
+    throw '[StaticGate] Patch_BoardPlayer_ChooseDirection must be registered in Harmony patchTypes'
+}
+if ($mainSrc -notmatch 'class ExactDiceSession[\s\S]{0,900}IsLocalInteractiveOwner[\s\S]{0,900}IsLocalPlayer') {
+    throw '[StaticGate] ExactDiceSession must guard UI/input with IsLocalPlayer'
+}
 Write-Host '[StaticGate] C# netcode & RNG invariants passed.'
 
 # 2. Build ForgeObfuscator tool in temp dir (used for pack-vault in all modes, and IL obfuscation in release mode)

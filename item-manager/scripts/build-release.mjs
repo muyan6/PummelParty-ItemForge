@@ -13,7 +13,7 @@ const payloadSrcDir = path.join(repoRoot, 'ItemForge-Pack', 'payload');
 const shellDir = path.join(managerRoot, 'desktop-shell');
 const webview2Dir = path.join(shellDir, 'webview2');
 const buildTmpDir = path.join(managerRoot, 'build-release');
-const version = '1.2.4';
+const version = '1.2.5';
 const releaseRepoBase = 'https://gitee.com/huasjj/pummel-toybox-release';
 const releaseRoot = path.join(repoRoot, 'release');
 const outDir = path.join(releaseRoot, `ItemForgeStudio-v${version}-win64`);
@@ -436,7 +436,7 @@ async function main() {
   }
   console.log('[gate] Staged installation directory verified: strictly 6 files, 0 plaintext web/icon/json assets.');
 
-  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.2.4_x64-setup.exe)
+  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.2.5_x64-setup.exe)
   const makensis = await resolveMakensis();
   const nsiScript = path.join(shellDir, 'installer.nsi');
   run(
@@ -463,9 +463,9 @@ async function main() {
     modVersion: version,
     releasedAt: new Date().toISOString().slice(0, 10),
     changelog: [
-      'v1.2.4 体验大升级：彻底合并「安装 Mod」与「写入游戏」两步流程——首次点「一键安装并启用 Mod」直接同步加密道具与配置，装完即变绿「已就绪 · 去 Steam 启动」；后续点「一键同步到游戏」也会自动顺带升级旧版引擎 DLL',
-      '新增启动居中高对比度强更弹窗（UpdateModal）：检测到新版本立刻在屏幕中央弹出更新亮点与一键升级按钮（支持 latest.json forceUpdate），不再错过重要 Bug 修复',
-      '完整继承 v1.2.3 全部稳定性修复：修复客户端覆盖升级空目录 Bug、根治收割者/大炮格卡死、重写 Ctrl+Shift+F9 强制真脱困 + 黑匣子诊断日志一键导出、接入原生 SFX 混音总线与 Mod 音效音量滑块',
+      '修复联机骰子走到岔路步数不对与卡死：为两极鬼骰子/疯癫陀螺改步接入确定性联机播种，并新增岔路选择方向时剩余步数自动校平护栏',
+      '修复老千遥控精准骰旁观者误弹框改步与客机选数拍骰竞态：严格隔离仅本机操作者可见与可控，客机选数同步房主确认后再解锁掷骰；同步为瞄准会话补齐本机归属门禁',
+      '优化幽灵隐身斗篷与仙人掌护盾叠加逻辑（隐身闪避不再无辜震碎仙人掌，免疫/隐身状态不再触发假布娃娃），并在黑匣子诊断日志中新增全图命中/免伤明细追踪',
     ],
     appDownloadUrl: `${releaseRepoBase}/releases/download/v${version}/ItemForgeStudio_${version}_x64-setup.exe`,
     appSha256: setupHash,

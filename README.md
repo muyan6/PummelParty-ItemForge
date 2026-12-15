@@ -1,4 +1,4 @@
-# Pummel Party — ItemForge Studio (`v1.2.4`)
+# Pummel Party — ItemForge Studio (`v1.2.5`)
 
 > 专为《揍击派对》（Pummel Party）打造的开源自定义道具工坊、游戏内 BepInEx/Harmony 插件引擎与桌面管理工具。
 

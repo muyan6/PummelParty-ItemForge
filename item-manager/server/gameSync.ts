@@ -203,27 +203,28 @@ async function detectDllVersionHint(dllPath: string): Promise<string> {
     }
     const dynamicV5 = ascii.match(/5\.\d+\.\d+/);
     if (dynamicV5 && dynamicV5[0] !== '5.0.0') {
-      return `v${dynamicV5[0]}（旧版，建议一键升级 v1.2.4）`;
+      return `v${dynamicV5[0]}（旧版，建议一键升级 v1.2.5）`;
     }
-    if (ascii.includes('5.0.0')) return 'v5.0.0（旧版，建议一键升级 v1.2.4）';
-    if (ascii.includes('4.5.0')) return 'v4.5.0（旧版，建议一键升级 v1.2.4）';
-    if (ascii.includes('4.4.0')) return 'v4.4.0（旧版，建议一键升级 v1.2.4）';
-    if (ascii.includes('4.3.0')) return 'v4.3.0（旧版，建议一键升级 v1.2.4）';
-    if (ascii.includes('4.2.0')) return 'v4.2.0（旧版，建议一键升级 v1.2.4）';
-    if (ascii.includes('4.1.0')) return 'v4.1.0（旧版，建议一键升级 v1.2.4）';
-    if (ascii.includes('4.0.0')) return 'v4.0.0（旧版，建议一键升级 v1.2.4）';
-    if (ascii.includes('3.4.0')) return 'v3.4.0（旧版，建议一键升级 v1.2.4）';
-    if (ascii.includes('3.3.0')) return 'v3.3.0（旧版，建议一键升级 v1.2.4）';
-    if (ascii.includes('3.2.0')) return 'v3.2.0（旧版，建议一键升级 v1.2.4）';
-    if (ascii.includes('3.1.0')) return 'v3.1.0（旧版，建议一键升级 v1.2.4）';
-    if (ascii.includes('3.0.0')) return 'v3.0.0（旧版，建议一键升级 v1.2.4）';
-    if (ascii.includes('2.0.0')) return 'v2.0.0（旧版，建议一键升级 v1.2.4）';
-    if (ascii.includes('1.2.4')) return 'v1.2.4（一步安装同步 + 居中强更弹窗 + 覆盖升级与防卡死加固）';
-    if (ascii.includes('1.2.3')) return 'v1.2.3（旧版，建议一键升级 v1.2.4）';
-    if (ascii.includes('1.2.2')) return 'v1.2.2（旧版，建议一键升级 v1.2.4）';
-    if (ascii.includes('1.2.1')) return 'v1.2.1（旧版，建议一键升级 v1.2.4）';
-    if (ascii.includes('1.2.0')) return 'v1.2.0（旧版，建议一键升级 v1.2.4）';
-    if (ascii.includes('1.1.0')) return 'v1.1.0（旧版，建议一键升级 v1.2.4）';
+    if (ascii.includes('5.0.0')) return 'v5.0.0（旧版，建议一键升级 v1.2.5）';
+    if (ascii.includes('4.5.0')) return 'v4.5.0（旧版，建议一键升级 v1.2.5）';
+    if (ascii.includes('4.4.0')) return 'v4.4.0（旧版，建议一键升级 v1.2.5）';
+    if (ascii.includes('4.3.0')) return 'v4.3.0（旧版，建议一键升级 v1.2.5）';
+    if (ascii.includes('4.2.0')) return 'v4.2.0（旧版，建议一键升级 v1.2.5）';
+    if (ascii.includes('4.1.0')) return 'v4.1.0（旧版，建议一键升级 v1.2.5）';
+    if (ascii.includes('4.0.0')) return 'v4.0.0（旧版，建议一键升级 v1.2.5）';
+    if (ascii.includes('3.4.0')) return 'v3.4.0（旧版，建议一键升级 v1.2.5）';
+    if (ascii.includes('3.3.0')) return 'v3.3.0（旧版，建议一键升级 v1.2.5）';
+    if (ascii.includes('3.2.0')) return 'v3.2.0（旧版，建议一键升级 v1.2.5）';
+    if (ascii.includes('3.1.0')) return 'v3.1.0（旧版，建议一键升级 v1.2.5）';
+    if (ascii.includes('3.0.0')) return 'v3.0.0（旧版，建议一键升级 v1.2.5）';
+    if (ascii.includes('2.0.0')) return 'v2.0.0（旧版，建议一键升级 v1.2.5）';
+    if (ascii.includes('1.2.5')) return 'v1.2.5（骰子岔路防卡死 + 遥控骰联机隔离 + 幽灵护盾与诊断增强）';
+    if (ascii.includes('1.2.4')) return 'v1.2.4（旧版，建议一键升级 v1.2.5）';
+    if (ascii.includes('1.2.3')) return 'v1.2.3（旧版，建议一键升级 v1.2.5）';
+    if (ascii.includes('1.2.2')) return 'v1.2.2（旧版，建议一键升级 v1.2.5）';
+    if (ascii.includes('1.2.1')) return 'v1.2.1（旧版，建议一键升级 v1.2.5）';
+    if (ascii.includes('1.2.0')) return 'v1.2.0（旧版，建议一键升级 v1.2.5）';
+    if (ascii.includes('1.1.0')) return 'v1.1.0（旧版，建议一键升级 v1.2.5）';
     return '已安装（未知版本）';
   } catch {
     return '未安装';
