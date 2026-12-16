@@ -550,6 +550,7 @@ namespace ItemForge
                 return true;
 
             int epoch = BoardNavigationHelper.TurnActionEpoch;
+            if (TurnStatusManager.IsCurrentTurnSkipped(epoch)) return true;
             if (_completedTurnEpoch == epoch) return true;
 
             // 若已有弹窗打开且属于本回合，保持等待

@@ -111,6 +111,13 @@ if ($mainSrc -notmatch 'typeof\(Patch_BoardPlayer_ChooseDirection\)') {
 if ($mainSrc -notmatch 'class ExactDiceSession[\s\S]{0,900}IsLocalInteractiveOwner[\s\S]{0,900}IsLocalPlayer') {
     throw '[StaticGate] ExactDiceSession must guard UI/input with IsLocalPlayer'
 }
+if ($mainSrc -match 'case "(?:mass_)?skip":[\s\S]{0,700}\.TurnSkip\s*=\s*\(byte\)') {
+    throw '[StaticGate] skip/mass_skip must use TurnStatusManager.ApplyTurnSkip, never broken native BoardPlayer.TurnSkip'
+}
+$netExtSrc = Get-Content (Join-Path $scriptDir 'ItemForge.NetExtensions.cs') -Raw -Encoding UTF8
+if ($netExtSrc -notmatch 'Forge\.ApplyRuntimeDefsToItemList\(') {
+    throw '[StaticGate] ForgeNetExtensions must sync host item names & descriptions into GameManager.ItemList'
+}
 Write-Host '[StaticGate] C# netcode & RNG invariants passed.'
 
 # 2. Build ForgeObfuscator tool in temp dir (used for pack-vault in all modes, and IL obfuscation in release mode)

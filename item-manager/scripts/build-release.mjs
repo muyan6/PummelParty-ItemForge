@@ -13,7 +13,7 @@ const payloadSrcDir = path.join(repoRoot, 'ItemForge-Pack', 'payload');
 const shellDir = path.join(managerRoot, 'desktop-shell');
 const webview2Dir = path.join(shellDir, 'webview2');
 const buildTmpDir = path.join(managerRoot, 'build-release');
-const version = '1.2.5';
+const version = '1.2.6';
 const releaseRepoBase = 'https://gitee.com/huasjj/pummel-toybox-release';
 const releaseRoot = path.join(repoRoot, 'release');
 const outDir = path.join(releaseRoot, `ItemForgeStudio-v${version}-win64`);
@@ -436,7 +436,7 @@ async function main() {
   }
   console.log('[gate] Staged installation directory verified: strictly 6 files, 0 plaintext web/icon/json assets.');
 
-  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.2.5_x64-setup.exe)
+  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.2.6_x64-setup.exe)
   const makensis = await resolveMakensis();
   const nsiScript = path.join(shellDir, 'installer.nsi');
   run(
@@ -463,9 +463,9 @@ async function main() {
     modVersion: version,
     releasedAt: new Date().toISOString().slice(0, 10),
     changelog: [
-      '修复联机骰子走到岔路步数不对与卡死：为两极鬼骰子/疯癫陀螺改步接入确定性联机播种，并新增岔路选择方向时剩余步数自动校平护栏',
-      '修复老千遥控精准骰旁观者误弹框改步与客机选数拍骰竞态：严格隔离仅本机操作者可见与可控，客机选数同步房主确认后再解锁掷骰；同步为瞄准会话补齐本机归属门禁',
-      '优化幽灵隐身斗篷与仙人掌护盾叠加逻辑（隐身闪避不再无辜震碎仙人掌，免疫/隐身状态不再触发假布娃娃），并在黑匣子诊断日志中新增全图命中/免伤明细追踪',
+      '彻底修复「绝对零度·时停」导致人机与真人直接卡死的底层缺陷：弃用有死锁缺陷的原版 TurnSkip 字段，改由托管状态安全冻结回合，展示冻结提示后由房主派发标准 EndTurn 顺滑推进到下一位',
+      '联机自动全量同步房主自定义道具名称、简介、效果与启用开关：房主在工坊改了道具效果或简介后，所有客机进房即可在背包与发奖弹窗实时看到房主最新简介与效果，增删/开关道具自动校平槽位且切小游戏不丢失，退房自动还原不污染本地配置',
+      '顺手修复 3 处同类隐患：补齐「顺手牵羊吸盘袋」服务端背包写入守卫、修复套仙人掌/礼盒时状态变化导致角色本体穿模、修正顶部状态栏步数预览漏显火箭靴/大铅球/纸片人的问题',
     ],
     appDownloadUrl: `${releaseRepoBase}/releases/download/v${version}/ItemForgeStudio_${version}_x64-setup.exe`,
     appSha256: setupHash,

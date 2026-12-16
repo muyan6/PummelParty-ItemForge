@@ -50,6 +50,7 @@ namespace ItemForge
         private static int _nextClientReqId = 1;
         private static readonly HashSet<long> ProcessedCastReqs = new HashSet<long>();
         private static int _lastSyncedHostHash = 0;
+        private static float _lastBroadcastAt = -999f;
 
         // 分片接收缓冲
         private static int _rxSessionId = -1;
@@ -58,6 +59,7 @@ namespace ItemForge
 
         // 客机原始本地配置备份（退房/重开自动还原，绝不写坏本地磁盘）
         private static List<ForgeDef> _localDefsBackup;
+        internal static bool HasHostRuntimeOverride { get { return _localDefsBackup != null; } }
 
         internal static int NextClientReqId()
         {
@@ -70,6 +72,7 @@ namespace ItemForge
         {
             ProcessedCastReqs.Clear();
             _lastSyncedHostHash = 0;
+            _lastBroadcastAt = -999f;
             _rxSessionId = -1;
             _rxTotalChunks = 0;
             _rxChunks.Clear();
@@ -89,17 +92,16 @@ namespace ItemForge
         internal static void RestoreLocalDefsIfOverridden()
         {
             if (_localDefsBackup == null) return;
+            var backup = _localDefsBackup;
+            _localDefsBackup = null;
             try
             {
-                Forge.CachedDefs = _localDefsBackup;
+                Forge.CachedDefs = backup;
                 RebuildDropWeights(Forge.CachedDefs);
-                ItemForgePlugin.Log.LogInfo("[ItemForge] 已还原客机本地 items.json 内存配置");
+                Forge.RestoreItemListFromSnapshot();
+                ItemForgePlugin.Log.LogInfo("[ItemForge] 已还原客机本地 items.json 内存配置与道具简介");
             }
             catch { }
-            finally
-            {
-                _localDefsBackup = null;
-            }
         }
 
         private static void RebuildDropWeights(List<ForgeDef> defs)
@@ -114,15 +116,19 @@ namespace ItemForge
             }
         }
 
-        internal static void BroadcastRuntimeItemsToClients(GameBoardController board, Action<byte[]> sendRawChunk)
+        internal static void BroadcastRuntimeItemsToClients(GameBoardController board, Action<byte[]> sendRawChunk, bool force = false)
         {
             if (board == null || !ZP.Net.NetSystem.IsServer || sendRawChunk == null) return;
             try
             {
                 int count;
                 int hash = ForgeNetSync.ComputeItemsHash(out count);
-                if (hash == _lastSyncedHostHash) return;
+                float now = Time.unscaledTime;
+                // 仅在 0.8s 内防多客机同帧洪峰重发；绝不整局锁死，确保后进场或重连的每一位客机都能收到房主名称/简介/效果！
+                if (!force && hash == _lastSyncedHostHash) return;
+                if (hash == _lastSyncedHostHash && now - _lastBroadcastAt < 0.8f) return;
                 _lastSyncedHostHash = hash;
+                _lastBroadcastAt = now;
 
                 var defs = Forge.CachedDefs;
                 if (defs == null || defs.Count == 0) return;
@@ -210,14 +216,18 @@ namespace ItemForge
                     if (_localDefsBackup == null && Forge.CachedDefs != null)
                         _localDefsBackup = new List<ForgeDef>(Forge.CachedDefs);
 
+                    int prevCnt;
+                    bool alreadySynced = ForgeNetSync.ComputeItemsHash(out prevCnt) == sessionId;
                     Forge.CachedDefs = hostDefs;
                     RebuildDropWeights(hostDefs);
+                    int updatedDetails = Forge.ApplyRuntimeDefsToItemList(hostDefs);
                     ForgeNetSync.MismatchWarning = "";
                     ForgeNetSync.MismatchWarningUntil = -1f;
                     _rxChunks.Clear();
 
-                    ItemForgePlugin.Log.LogInfo("[ItemForge] 客机已自动同步房主内存态道具配置 (" + hostDefs.Count + " 件，不改写本地磁盘)");
-                    NativeAssetVault.ShowBanner("已自动同步房主道具配置 (" + hostDefs.Count + " 件)，本局与房主完全一致!", LargeTextType.Neutral, 3.2f);
+                    ItemForgePlugin.Log.LogInfo("[ItemForge] 客机已自动同步房主内存态道具配置与简介 (" + hostDefs.Count + " 件, 更新展示 " + updatedDetails + " 件，不改写本地磁盘)");
+                    if (!alreadySynced)
+                        NativeAssetVault.ShowBanner("已同步房主道具效果与简介 (" + hostDefs.Count + " 件)，背包说明已与房主一致!", LargeTextType.Neutral, 3.2f);
                 }
             }
             catch (Exception e)

@@ -10,8 +10,8 @@ using Newtonsoft.Json;
 using TMPro;
 using UnityEngine;
 
-[assembly: System.Reflection.AssemblyVersion("1.2.5.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("ItemForge v1.2.5")]
+[assembly: System.Reflection.AssemblyVersion("1.2.6.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("ItemForge v1.2.6")]
 
 namespace ItemForge
 {
@@ -126,7 +126,7 @@ namespace ItemForge
     internal static class ForgeNetSync
     {
         internal const ushort MAGIC_EVENT_TYPE = 0xF09E;
-        internal const int PROTOCOL_VERSION = 10205; // v1.2.5
+        internal const int PROTOCOL_VERSION = 10206; // v1.2.6
         private const byte MSG_CLIENT_CAST_REQ = 1;
         private const byte MSG_HOST_EXEC_SYNC = 2;
         private const byte MSG_EXACT_DICE_REQ = 3;
@@ -172,7 +172,7 @@ namespace ItemForge
                 for (int i = 0; i < active.Count; i++)
                 {
                     var d = active[i];
-                    string sig = d.id + "|" + (d.kind ?? "") + "|" + d.amount + "|" + d.secondaryAmount + "|" + (d.target ?? "") + "|" + (d.weaponSpaceItem ? "1" : "0");
+                    string sig = d.id + "|" + (d.name ?? "") + "|" + (d.desc ?? "") + "|" + (d.kind ?? "") + "|" + d.amount + "|" + d.secondaryAmount + "|" + (d.target ?? "") + "|" + (d.weaponSpaceItem ? "1" : "0") + "|" + Mathf.RoundToInt(d.dropWeight * 100f);
                     if (d.comboEffects != null && d.comboEffects.Count > 0)
                     {
                         for (int j = 0; j < d.comboEffects.Count; j++)
@@ -454,13 +454,18 @@ namespace ItemForge
                     int localHash = ComputeItemsHash(out localCount);
                     if (hostVer != PROTOCOL_VERSION || hostHash != localHash || hostCount != localCount)
                     {
-                        string reason = hostVer != PROTOCOL_VERSION
-                            ? ("插件版本不一致 (房主 " + FormatVersion(hostVer) + " / 本机 " + FormatVersion(PROTOCOL_VERSION) + ")")
-                            : ("items.json 道具配置不一致 (房主 " + hostCount + "件 #" + hostHash.ToString("X8") + " / 本机 " + localCount + "件 #" + localHash.ToString("X8") + ")");
-                        MismatchWarning = "[ItemForge 联机告警] " + reason + "！建议退出同步同一份安装包后读档继续。";
-                        MismatchWarningUntil = Time.unscaledTime + 25f;
-                        ItemForgePlugin.Log.LogWarning(MismatchWarning);
-                        NativeAssetVault.ShowBanner("ItemForge 联机配置不一致! " + reason, LargeTextType.PlayerKilled, 4.0f);
+                        if (hostVer != PROTOCOL_VERSION)
+                        {
+                            string reason = "插件版本不一致 (房主 " + FormatVersion(hostVer) + " / 本机 " + FormatVersion(PROTOCOL_VERSION) + ")";
+                            MismatchWarning = "[ItemForge 联机告警] " + reason + "！建议退出同步同一份安装包后读档继续。";
+                            MismatchWarningUntil = Time.unscaledTime + 25f;
+                            ItemForgePlugin.Log.LogWarning(MismatchWarning);
+                            NativeAssetVault.ShowBanner("ItemForge 联机配置不一致! " + reason, LargeTextType.PlayerKilled, 4.0f);
+                        }
+                        else
+                        {
+                            ItemForgePlugin.Log.LogInfo("[ItemForge] 检测到道具配置/简介与房主不同 (房主 " + hostCount + "件 #" + hostHash.ToString("X8") + " / 本机 " + localCount + "件 #" + localHash.ToString("X8") + ")，正在向房主请求内存态同步...");
+                        }
 
                         short localGid = -1;
                         if (board.BoardPlayers != null)
@@ -488,11 +493,11 @@ namespace ItemForge
                     if (!ZP.Net.NetSystem.IsServer) return true;
                     var peer = TurnStatusManager.FindByGlobalId(casterGid);
                     string peerName = peer != null && peer.GamePlayer != null ? peer.GamePlayer.Name : ("客机#" + casterGid);
-                    // R-02: 若客机协议版本与房主一致，仅 items.json 配表不同，房主自动分片下发内存态配置实现免手动同步！
+                    // R-02: 若客机协议版本与房主一致，仅 items.json 配表/简介不同，房主自动分片下发内存态配置实现免手动同步！
                     if (itemIndex == PROTOCOL_VERSION && board != null)
                     {
-                        ForgeNetExtensions.BroadcastRuntimeItemsToClients(board, chunk => SendPayload(board, chunk));
-                        ItemForgePlugin.Log.LogInfo("[ItemForge] 检测到 " + peerName + " 道具配表与房主不同，已自动推送房主内存态配置");
+                        ForgeNetExtensions.BroadcastRuntimeItemsToClients(board, chunk => SendPayload(board, chunk), true);
+                        ItemForgePlugin.Log.LogInfo("[ItemForge] 检测到 " + peerName + " 道具配表/简介与房主不同，已触发房主内存态配置同步");
                         return true;
                     }
                     string detail = "版本 " + FormatVersion(itemIndex) + " ≠ 房主 " + FormatVersion(PROTOCOL_VERSION);
@@ -2364,7 +2369,7 @@ namespace ItemForge
     }
 
     // ============================ 插件入口 ============================
-    [BepInPlugin("yg.pummel.itemforge", "Pummel Party Item Forge", "1.2.5")]
+    [BepInPlugin("yg.pummel.itemforge", "Pummel Party Item Forge", "1.2.6")]
     public class ItemForgePlugin : BaseUnityPlugin
     {
         internal static ItemForgePlugin Instance;
@@ -2505,7 +2510,7 @@ namespace ItemForge
                     Log.LogError("[ItemForge] Harmony 挂钩失败 " + patchTypes[i].Name + ": " + pe);
                 }
             }
-            Log.LogInfo("[ItemForge] v1.2.5 就绪（Harmony " + patchedOk + "/" + patchTypes.Length + " | 70种效果底座 + 复合积木 + 48件道具 + 大富翁买地/流动黑市）");
+            Log.LogInfo("[ItemForge] v1.2.6 就绪（Harmony " + patchedOk + "/" + patchTypes.Length + " | 70种效果底座 + 复合积木 + 48件道具 + 大富翁买地/流动黑市）");
         }
 
         internal static void RunFX(IEnumerator routine)
@@ -2528,7 +2533,7 @@ namespace ItemForge
         {
             if (!Cfg.banner) return;
             Log.LogInfo("==================================================");
-            Log.LogInfo("  Pummel Party Item Forge v1.2.5   by " + Cfg.author);
+            Log.LogInfo("  Pummel Party Item Forge v1.2.6   by " + Cfg.author);
             Log.LogInfo("  70种效果底座 + 复合积木连招 + 48件内置道具 + 可选扩展玩法");
             if (!string.IsNullOrEmpty(Cfg.communityText))
                 Log.LogInfo("  " + Cfg.communityText);
@@ -2660,14 +2665,14 @@ namespace ItemForge
                 if (Time.unscaledTime - _boardActiveSince < 5f || Mathf.Abs(_gameSpeed - 1f) > 0.01f)
                 {
                     string hud = CanOpenSandbox(board)
-                        ? ("ItemForge v1.2.5 · [F8] 单机沙盒 (倍速:" + _gameSpeed + "x)")
-                        : "ItemForge v1.2.5 已就绪 · 脱困 [Ctrl+Shift+F9]";
+                        ? ("ItemForge v1.2.6 · [F8] 单机沙盒 (倍速:" + _gameSpeed + "x)")
+                        : "ItemForge v1.2.6 已就绪 · 脱困 [Ctrl+Shift+F9]";
                     GUI.Box(new Rect(Screen.width * 0.5f - 175f, 8f, 350f, 24f), hud);
                 }
                 return;
             }
 
-            _winRect = GUI.Window(902026, _winRect, DrawSandboxWindow, "ItemForge v1.2.5 单机测试沙盒 [F8 隐藏]");
+            _winRect = GUI.Window(902026, _winRect, DrawSandboxWindow, "ItemForge v1.2.6 单机测试沙盒 [F8 隐藏]");
         }
 
         private void DrawSandboxWindow(int winId)
@@ -2866,6 +2871,13 @@ namespace ItemForge
                 bool hadModesPrompt = BoardModesManager.HasActivePrompt;
                 BoardModesManager.ForceUnstuck(board);
                 BoardNavigationHelper.ResetAsyncState();
+
+                // 2. 清理原生残余 TurnSkip，防止旧档或异常状态卡死在 ActionStartTurn
+                if (board != null && board.BoardPlayers != null)
+                {
+                    for (int pi = 0; pi < board.BoardPlayers.Count; pi++)
+                        if (board.BoardPlayers[pi] != null) board.BoardPlayers[pi].TurnSkip = 0;
+                }
 
                 // 2. 强制关闭残留背包 UI 与原版棋盘交互弹窗（如收割者领地/宝箱卡死弹窗）
                 try
@@ -4077,7 +4089,8 @@ namespace ItemForge
                 else target.transform.localScale = baseScale;
             }
             target.ItemsDisabled = hasChicken || hasShrink || hasMuted;
-            target.Visible = !hasGhost;
+            // 原生仙人掌/礼盒靠 Visible=false 隐藏角色本体，避免状态变化时把本体重新显示出来造成穿模
+            target.Visible = !hasGhost && target.CactusScript == null && target.PresentScript == null;
             // P1-04: BoardPlayer.set_Visible(true) 会重新开启全部子网格渲染器，变鸡期间必须重新隐藏人形原模型
             if (hasChicken && !hasGhost && chickenStatus != null && chickenStatus.hiddenRenderers != null)
             {
@@ -4207,9 +4220,53 @@ namespace ItemForge
             return false;
         }
 
+        private static int _skippedTurnEpoch = -1;
+
+        internal static bool IsCurrentTurnSkipped(int epoch)
+        {
+            return _skippedTurnEpoch >= 0 && _skippedTurnEpoch == epoch;
+        }
+
+        internal static void ApplyTurnSkip(BoardPlayer target, BoardPlayer source, int turns)
+        {
+            if (target == null) return;
+            target.TurnSkip = 0; // 严禁写入原版缺陷字段 BoardPlayer.TurnSkip（会在 ActionStartTurn 漏调 EndTurn 导致永久死锁）
+            int addTurns = Mathf.Clamp(turns > 0 ? turns : 1, 1, 3);
+            var list = GetStatuses(target);
+            var existing = list != null ? list.FirstOrDefault(s => s != null && s.type == "turn_skip" && s.remainingTurns > 0) : null;
+            int totalTurns = Mathf.Clamp((existing != null ? existing.remainingTurns : 0) + addTurns, 1, 3);
+            ApplyStatus(target, source, "turn_skip", totalTurns, 1);
+            ForgeDiagnostics.Record("TurnSkip", "applied victim=" + (target.GamePlayer != null ? target.GamePlayer.Name : "player") + " turns=" + totalTurns);
+        }
+
+        internal static bool TryConsumeTurnSkip(BoardPlayer player)
+        {
+            if (player == null) return false;
+            var list = GetStatuses(player);
+            if (list == null) return false;
+            for (int i = list.Count - 1; i >= 0; i--)
+            {
+                var st = list[i];
+                if (st != null && st.type == "turn_skip" && st.remainingTurns > 0)
+                {
+                    st.remainingTurns--;
+                    if (st.remainingTurns <= 0)
+                    {
+                        CleanupVisual(player, st);
+                        list.RemoveAt(i);
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+
         internal static bool TryConsumeExtraTurn(BoardPlayer player)
         {
-            if (player == null || player.LocalHealth <= 0 || player.PlayerState == BoardPlayerState.Dead || player.TurnSkip > 0) return false;
+            if (player == null || player.LocalHealth <= 0 || player.PlayerState == BoardPlayerState.Dead ||
+                player.TurnSkip > 0 || HasActiveStatus(player, "turn_skip") ||
+                IsCurrentTurnSkipped(BoardNavigationHelper.TurnActionEpoch))
+                return false;
             short gid = KeyOf(player);
             if (ExtraTurnUsedThisRound.Contains(gid)) return false;
             var list = GetStatuses(player);
@@ -4303,7 +4360,7 @@ namespace ItemForge
             if (list == null || list.Count == 0) return false;
             var negative = new HashSet<string>
             {
-                "chicken", "pancake", "shrink", "tornado", "iron_ball", "bounty", "muted",
+                "chicken", "pancake", "shrink", "tornado", "iron_ball", "bounty", "muted", "turn_skip",
                 "delay_bomb", "delay_present", "delay_giant",
                 "extreme_dice", "key_parasite", "hitchhike", "soul_link", "reverse_move"
             };
@@ -4319,7 +4376,7 @@ namespace ItemForge
             {
                 var negative = new HashSet<string>
                 {
-                    "chicken", "pancake", "shrink", "tornado", "iron_ball", "bounty", "muted",
+                    "chicken", "pancake", "shrink", "tornado", "iron_ball", "bounty", "muted", "turn_skip",
                     "delay_bomb", "delay_present", "delay_giant",
                     "extreme_dice", "key_parasite", "hitchhike", "soul_link", "reverse_move"
                 };
@@ -4446,6 +4503,10 @@ namespace ItemForge
             {
                 RecomputePlayerState(target);
             }
+            else if (st.type == "turn_skip")
+            {
+                if (st.visualObj == null) st.visualObj = ChaosVisuals.BuildOrbitalMotes(target.transform, 1.15f, 0.95f, 8, new Color(0.42f, 0.88f, 1f), true);
+            }
         }
 
         internal static void CleanupVisual(BoardPlayer target, ActiveStatus st)
@@ -4500,6 +4561,7 @@ namespace ItemForge
                 case "extra_turn": return "连动表(再动1轮)";
                 case "reverse_move": return "倒车魔咒(向后走)";
                 case "muted": return "禁魔封包";
+                case "turn_skip": return "时停冰冻(跳过回合)";
                 default: return type;
             }
         }
@@ -4530,10 +4592,12 @@ namespace ItemForge
                         if (st.type == "reverse_move") moveMods.Add("倒车后退");
                         else if (st.type == "exact_dice") moveMods.Add("遥控定步(" + Mathf.Clamp(st.power, 1, 12) + "格)");
                         else if (st.type == "extreme_dice") moveMods.Add("极值鬼骰(非1即" + Mathf.Max(10, st.power) + ")");
-                        else if (st.type == "speed") moveMods.Add("加速+" + Mathf.Max(1, st.power));
-                        else if (st.type == "slow") moveMods.Add("减速-" + Mathf.Max(1, st.power));
-                        else if (st.type == "paper") moveMods.Add("纸片半步");
-                        else if (st.type == "shrink") moveMods.Add("缩小减步");
+                        else if (st.type == "tornado") moveMods.Add("陀螺乱步(1~10格)");
+                        else if (st.type == "rocket_boots") moveMods.Add("火箭×" + (st.power > 1 ? st.power : 2));
+                        else if (st.type == "iron_ball") moveMods.Add("铁球≤" + Mathf.Max(1, st.power > 0 ? st.power : 2) + "格");
+                        else if (st.type == "pancake") moveMods.Add("纸片半步");
+                        else if (st.type == "shrink") moveMods.Add("缩小-3格");
+                        else if (st.type == "chicken") moveMods.Add("变鸡≤3格");
                     }
                     if (moveMods.Count > 0)
                         lines.Add("▶ 本回合步数预览: " + string.Join(" + ", moveMods.ToArray()));
@@ -4563,6 +4627,8 @@ namespace ItemForge
         {
             if (player == null) return;
             BoardNavigationHelper.BumpEpoch();
+            _skippedTurnEpoch = -1;
+            if (player.TurnSkip > 0) player.TurnSkip = 0; // 防原版缺陷 TurnSkip 残留卡死
             ForgeNetSync.BroadcastHandshakeIfNeeded(GameManager.Board, false);
             ClearAllIfNewGame();
             BoardModesManager.OnPlayerStartTurn(GameManager.Board);
@@ -4570,12 +4636,11 @@ namespace ItemForge
             if (list == null || list.Count == 0) return;
             string pName = player.GamePlayer != null ? player.GamePlayer.Name : "玩家";
 
+            // 先结算幽灵隐身到期，避免被时停跳过回合时幽灵永久多续一轮
             for (int i = list.Count - 1; i >= 0; i--)
             {
                 var st = list[i];
-                EnsureVisualAttached(player, st);
-
-                if (st.type == "ghost")
+                if (st != null && st.type == "ghost")
                 {
                     st.remainingTurns--;
                     if (st.remainingTurns <= 0)
@@ -4584,8 +4649,29 @@ namespace ItemForge
                         list.RemoveAt(i);
                         NativeAssetVault.PopWorldText(player, "幽灵隐身结束", WorldTextType.Static, 1.5f);
                     }
-                    continue;
                 }
+            }
+
+            // 托管时停跳过：完全替代有死锁缺陷的原版 BoardPlayer.TurnSkip，人机与真人一律安全压住掷骰并由房主派发 ActionSimple(EndTurn) 推进！
+            if (TryConsumeTurnSkip(player))
+            {
+                int skipEpoch = BoardNavigationHelper.TurnActionEpoch;
+                _skippedTurnEpoch = skipEpoch;
+                NativeAssetVault.EnsureHarvested();
+                NativeAssetVault.PlayClip(NativeAssetVault.ElectricClip ?? player.turnFailedClip, player.MidPoint, 0.72f, 0.9f);
+                NativeAssetVault.ShowBanner("绝对零度时停! " + pName + " 本回合被冻结跳过!", LargeTextType.Neutral, 2.0f);
+                NativeAssetVault.PopWorldText(player, "时停冻结 · 跳过本回合!", WorldTextType.Damage, 2.0f);
+                ForgeDiagnostics.Record("TurnSkip", "triggered start-of-turn skip player=" + pName + " isAI=" + (player.GamePlayer != null && player.GamePlayer.IsAI ? "1" : "0"));
+                ItemForgePlugin.RunFX(CoSkipFrozenTurn(player, skipEpoch));
+                return;
+            }
+
+            for (int i = list.Count - 1; i >= 0; i--)
+            {
+                var st = list[i];
+                EnsureVisualAttached(player, st);
+
+                if (st.type == "ghost" || st.type == "turn_skip") continue;
 
                 if (st.type == "chicken")
                 {
@@ -4758,9 +4844,62 @@ namespace ItemForge
             return Mathf.Max(1, result);
         }
 
+        private static IEnumerator CoSkipFrozenTurn(BoardPlayer player, int skipEpoch)
+        {
+            if (player == null) yield break;
+            BoardNavigationHelper.SetCastingLock(player, true);
+            if (player.LocalHealth > 0 && player.PlayerState != BoardPlayerState.Dead && player.PlayerState != BoardPlayerState.Dying)
+                player.SetState(BoardPlayerState.Idle, false);
+            try
+            {
+                float waited = 0f;
+                while (waited < 0.85f)
+                {
+                    if (skipEpoch != BoardNavigationHelper.TurnActionEpoch) yield break;
+                    var b = GameManager.Board;
+                    if (b == null || b.CurPlayer != player || b.BoardState != GameBoardState.PlayTurns) yield break;
+                    if (player.LocalHealth <= 0 || player.PlayerState == BoardPlayerState.Dead || player.PlayerState == BoardPlayerState.Dying) yield break;
+                    if (player.diceEffect != null && player.diceEffect.gameObject.activeSelf)
+                        player.diceEffect.gameObject.SetActive(false);
+                    if (player.PlayerState != BoardPlayerState.Idle)
+                        player.SetState(BoardPlayerState.Idle, false);
+                    waited += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+
+                if (skipEpoch != BoardNavigationHelper.TurnActionEpoch) yield break;
+                var board = GameManager.Board;
+                if (board == null || board.CurPlayer != player || board.BoardState != GameBoardState.PlayTurns) yield break;
+                if (player.diceEffect != null)
+                {
+                    try { player.diceEffect.DestroyEffect(); } catch { player.diceEffect.gameObject.SetActive(false); }
+                }
+
+                if (ZP.Net.NetSystem.IsServer)
+                {
+                    ForgeDiagnostics.Record("TurnSkip", "host queuing ActionSimple(EndTurn) player=" + (player.GamePlayer != null ? player.GamePlayer.Name : "player"));
+                    board.QueueAction(new ActionSimple(SimpleBoardAction.EndTurn));
+                }
+                else
+                {
+                    float guestWait = 0f;
+                    while (guestWait < 4.0f && skipEpoch == BoardNavigationHelper.TurnActionEpoch)
+                    {
+                        guestWait += Time.unscaledDeltaTime;
+                        yield return null;
+                    }
+                }
+            }
+            finally
+            {
+                BoardNavigationHelper.SetCastingLock(player, false);
+            }
+        }
+
         internal static void OnPlayerEndTurn(BoardPlayer player)
         {
             if (player == null) return;
+            if (player.TurnSkip > 0) player.TurnSkip = 0;
             BoardMineManager.OnPlayerEndTurn(player);
 
             var list = GetStatuses(player);
@@ -4769,7 +4908,7 @@ namespace ItemForge
             for (int i = list.Count - 1; i >= 0; i--)
             {
                 var st = list[i];
-                if (st.type == "ghost" || st.type == "extra_turn") continue;
+                if (st.type == "ghost" || st.type == "extra_turn" || st.type == "turn_skip") continue;
 
                 // 真·击鼓传花热土豆：回合结束时若引信 > 1，自动甩锅传给离自己最近的存活玩家！
                 if (st.type == "delay_bomb")
@@ -4998,7 +5137,7 @@ namespace ItemForge
                     {
                         st.visualObj.transform.Rotate(Vector3.up, 420f * dt);
                     }
-                    else if (st.type == "thorns" || st.type == "rocket_boots" || st.type == "bounty" || st.type == "hitchhike" || st.type == "key_parasite" || st.type == "spell_reflect" || st.type == "exact_dice" || st.type == "extra_turn" || st.type == "reverse_move")
+                    else if (st.type == "thorns" || st.type == "rocket_boots" || st.type == "bounty" || st.type == "hitchhike" || st.type == "key_parasite" || st.type == "spell_reflect" || st.type == "exact_dice" || st.type == "extra_turn" || st.type == "reverse_move" || st.type == "turn_skip")
                     {
                         st.visualObj.transform.Rotate(Vector3.up, 190f * dt);
                     }
@@ -5275,7 +5414,13 @@ namespace ItemForge
 
         private static void Postfix(ItemDetails __instance, ref bool __result)
         {
-            if (__result || __instance == null) return;
+            if (__instance == null) return;
+            if (Forge.IsRuntimeDisabledByHost(__instance.itemID))
+            {
+                __result = false;
+                return;
+            }
+            if (__result) return;
             if (!Forge.InjectedIds.Contains(__instance.itemID)) return;
             // P1-02: 仅当当前规则集尚未登记该自定义 itemID 时兜底开启；若玩家在规则集中显式设为 false 则尊重用户开关
             try
@@ -6183,7 +6328,9 @@ namespace ItemForge
 
         internal static void Inject(ItemList list)
         {
-            var defs = LoadDefs().Where(d => d != null && d.enabled).ToList();
+            // 若当前处于联机房主内存态配置同步期间，绝不重读本地磁盘覆盖 CachedDefs
+            var sourceDefs = ForgeNetExtensions.HasHostRuntimeOverride ? CachedDefs : LoadDefs();
+            var defs = sourceDefs != null ? sourceDefs.Where(d => d != null && d.enabled).ToList() : new List<ForgeDef>();
             if (defs.Count == 0 || list.items == null) return;
 
             var fallback = list.items.FirstOrDefault(i => i != null && i.prefab != null);
@@ -6327,14 +6474,214 @@ namespace ItemForge
             catch (Exception e) { ItemForgePlugin.Log.LogError("[ItemForge] ruleset: " + e.Message); }
         }
 
+        internal static string FormatItemDescription(ForgeDef def)
+        {
+            var desc = (def != null && def.desc != null) ? def.desc : "";
+            if (!string.IsNullOrEmpty(ItemForgePlugin.Cfg.creditSuffix)) desc += ItemForgePlugin.Cfg.creditSuffix;
+            return desc;
+        }
+
+        private sealed class RuntimeItemSnapshot
+        {
+            internal string itemNameToken;
+            internal string descriptionToken;
+            internal bool weaponSpaceItem;
+            internal bool enabled;
+            internal string kind;
+            internal int amount;
+            internal int secondaryAmount;
+            internal string targetMode;
+            internal List<ForgeEffectStep> comboEffects;
+        }
+
+        private static Dictionary<ulong, RuntimeItemSnapshot> _runtimeItemSnapshots;
+        private static readonly HashSet<ulong> _runtimeDisabledByHost = new HashSet<ulong>();
+        private static readonly HashSet<ulong> _runtimeAddedIds = new HashSet<ulong>();
+        private static bool _runtimeEnabledSetChanged;
+
+        internal static bool IsRuntimeDisabledByHost(ulong itemId)
+        {
+            return _runtimeDisabledByHost.Contains(itemId);
+        }
+
+        /// <summary>
+        /// 联机客机收到房主内存态配置后，立即把房主的道具名称、简介、启用开关与效果参数回写到 GameManager.ItemList 与 ForgeItem 预制体；
+        /// 若房主增删或开关了道具导致启用集合变化，同步重跑 ItemList.Setup() 校平 enabledItems 与 itemIndex 槽位（退房自动还原）。
+        /// </summary>
+        internal static int ApplyRuntimeDefsToItemList(List<ForgeDef> hostDefs)
+        {
+            if (hostDefs == null || hostDefs.Count == 0) return 0;
+            var il = GameManager.ItemList;
+            if (il == null || il.items == null) return 0;
+
+            var byId = new Dictionary<ulong, ForgeDef>();
+            for (int i = 0; i < hostDefs.Count; i++)
+            {
+                var d = hostDefs[i];
+                if (d != null && d.enabled) byId[d.id] = d;
+            }
+            if (byId.Count == 0) return 0;
+
+            if (_runtimeItemSnapshots == null)
+                _runtimeItemSnapshots = new Dictionary<ulong, RuntimeItemSnapshot>();
+
+            int updated = 0;
+            int toggled = 0;
+            for (int i = 0; i < il.items.Length; i++)
+            {
+                var det = il.items[i];
+                if (det == null || !InjectedIds.Contains(det.itemID)) continue;
+
+                var fi = det.prefab != null ? det.prefab.GetComponent<ForgeItem>() : null;
+                if (!_runtimeItemSnapshots.ContainsKey(det.itemID))
+                {
+                    _runtimeItemSnapshots[det.itemID] = new RuntimeItemSnapshot
+                    {
+                        itemNameToken = det.itemNameToken,
+                        descriptionToken = det.descriptionToken,
+                        weaponSpaceItem = det.weaponSpaceItem,
+                        enabled = det.enabled,
+                        kind = fi != null ? fi.kind : null,
+                        amount = fi != null ? fi.amount : 0,
+                        secondaryAmount = fi != null ? fi.secondaryAmount : 0,
+                        targetMode = fi != null ? fi.targetMode : null,
+                        comboEffects = fi != null ? fi.comboEffects : null,
+                    };
+                }
+
+                ForgeDef def;
+                if (!byId.TryGetValue(det.itemID, out def))
+                {
+                    // 房主禁用了该自定义道具：内存态同步禁用，保证 enabledItems 与 itemIndex 与房主完全一致
+                    if (_runtimeDisabledByHost.Add(det.itemID) || det.enabled)
+                    {
+                        det.enabled = false;
+                        toggled++;
+                    }
+                    continue;
+                }
+
+                if (_runtimeDisabledByHost.Remove(det.itemID) || !det.enabled)
+                {
+                    det.enabled = true;
+                    toggled++;
+                }
+
+                if (!string.IsNullOrEmpty(def.name)) det.itemNameToken = def.name;
+                det.descriptionToken = FormatItemDescription(def);
+                det.weaponSpaceItem = def.weaponSpaceItem;
+                if (fi != null)
+                {
+                    fi.kind = def.kind ?? fi.kind;
+                    fi.amount = def.amount;
+                    fi.secondaryAmount = def.secondaryAmount;
+                    fi.targetMode = string.IsNullOrEmpty(def.target) ? "auto" : def.target;
+                    fi.comboEffects = def.comboEffects;
+                }
+                updated++;
+            }
+
+            // 同步补齐房主新增但客机本地尚未注入的自定义道具（严格遵守 64 格背包上限）
+            var fallback = il.items.FirstOrDefault(x => x != null && x.prefab != null);
+            int added = 0;
+            if (fallback != null)
+            {
+                foreach (var kv in byId)
+                {
+                    if (il.items.Length >= 64) break;
+                    if (il.items.Any(x => x != null && x.itemID == kv.Key)) continue;
+                    try
+                    {
+                        var def = kv.Value;
+                        var visualTemplate = PickVisualTemplate(il.items, def, fallback);
+                        var details = BuildDetails(def, visualTemplate, fallback);
+                        var arr = new List<ItemDetails>(il.items);
+                        arr.Add(details);
+                        il.items = arr.ToArray();
+                        if (!InjectedIds.Contains(def.id)) InjectedIds.Add(def.id);
+                        _runtimeAddedIds.Add(def.id);
+                        added++;
+                        updated++;
+                    }
+                    catch (Exception e) { ItemForgePlugin.Log.LogWarning("[ItemForge] 运行时补注入房主新道具失败 id=" + kv.Key + ": " + e.Message); }
+                }
+            }
+
+            if (added > 0 || toggled > 0)
+            {
+                _runtimeEnabledSetChanged = true;
+                EnsureRulesetKnowsItems();
+                try { il.Setup(); }
+                catch (Exception se) { ItemForgePlugin.Log.LogWarning("[ItemForge] 同步后重建 ItemList.Setup 异常: " + se.Message); }
+            }
+
+            ForgeDiagnostics.Record("ItemsSync", "applied host item names/descriptions updated=" + updated + " added=" + added + " toggled=" + toggled);
+            return updated;
+        }
+
+        internal static void RestoreItemListFromSnapshot()
+        {
+            if ((_runtimeItemSnapshots == null || _runtimeItemSnapshots.Count == 0) &&
+                _runtimeDisabledByHost.Count == 0 && _runtimeAddedIds.Count == 0)
+                return;
+            bool needRebuild = _runtimeEnabledSetChanged || _runtimeDisabledByHost.Count > 0 || _runtimeAddedIds.Count > 0;
+            try
+            {
+                _runtimeDisabledByHost.Clear();
+                var il = GameManager.ItemList;
+                if (il != null && il.items != null)
+                {
+                    if (_runtimeAddedIds.Count > 0)
+                    {
+                        il.items = il.items.Where(x => x == null || !_runtimeAddedIds.Contains(x.itemID)).ToArray();
+                        InjectedIds.RemoveAll(id => _runtimeAddedIds.Contains(id));
+                        _runtimeAddedIds.Clear();
+                    }
+                    if (_runtimeItemSnapshots != null)
+                    {
+                        for (int i = 0; i < il.items.Length; i++)
+                        {
+                            var det = il.items[i];
+                            if (det == null) continue;
+                            RuntimeItemSnapshot snap;
+                            if (!_runtimeItemSnapshots.TryGetValue(det.itemID, out snap)) continue;
+                            det.itemNameToken = snap.itemNameToken;
+                            det.descriptionToken = snap.descriptionToken;
+                            det.weaponSpaceItem = snap.weaponSpaceItem;
+                            det.enabled = snap.enabled;
+                            var fi = det.prefab != null ? det.prefab.GetComponent<ForgeItem>() : null;
+                            if (fi != null)
+                            {
+                                fi.kind = snap.kind;
+                                fi.amount = snap.amount;
+                                fi.secondaryAmount = snap.secondaryAmount;
+                                fi.targetMode = snap.targetMode;
+                                fi.comboEffects = snap.comboEffects;
+                            }
+                        }
+                    }
+                    if (needRebuild)
+                    {
+                        try { il.Setup(); } catch { }
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                _runtimeItemSnapshots = null;
+                _runtimeDisabledByHost.Clear();
+                _runtimeAddedIds.Clear();
+                _runtimeEnabledSetChanged = false;
+            }
+        }
+
         private static ItemDetails BuildDetails(ForgeDef def, ItemDetails visualTemplate, ItemDetails fallback)
         {
             var details = ScriptableObject.CreateInstance<ItemDetails>();
             details.enabled = true;
             details.itemNameToken = def.name;
-            var desc = def.desc ?? "";
-            if (!string.IsNullOrEmpty(ItemForgePlugin.Cfg.creditSuffix)) desc += ItemForgePlugin.Cfg.creditSuffix;
-            details.descriptionToken = desc;
+            details.descriptionToken = FormatItemDescription(def);
             details.itemID = def.id;
             // P1-01: 脱离默认 Items.BoxingGlove(0)，防止创意工坊地图 GiveItemAction 发放拳击手套时被 48 件自定义道具淹没
             details.enumReference = (Items)255;
@@ -7321,7 +7668,7 @@ namespace ItemForge
 
                     case "shield":
                     case "cleanse":
-                        if (TurnStatusManager.HasNegativeStatus(user) || user.ItemsDisabled || user.TurnSkip > 0)
+                        if (TurnStatusManager.HasNegativeStatus(user) || user.ItemsDisabled || user.TurnSkip > 0 || TurnStatusManager.HasActiveStatus(user, "turn_skip"))
                             return new ItemAIUse(user, 2.45f);
                         if (user.LocalHealth <= 16) return new ItemAIUse(user, 1.65f);
                         return null;
@@ -8271,7 +8618,7 @@ namespace ItemForge
                         {
                             BoardCameraDirector.FocusTarget(self, t.transform, 1.4f, 1.05f, 45f, 0.25f);
                             int sk = amount <= 0 ? 1 : amount;
-                            t.TurnSkip = (byte)Mathf.Clamp(t.TurnSkip + sk, 0, 255);
+                            TurnStatusManager.ApplyTurnSkip(t, self, sk);
                             t.PlayTeleportFX(true);
                             NativeAssetVault.EnsureHarvested();
                             NativeAssetVault.PlayClip(NativeAssetVault.ElectricClip ?? self.blinkClip, t.MidPoint, 0.75f, 0.85f);
@@ -8288,9 +8635,9 @@ namespace ItemForge
                     foreach (var t in others)
                     {
                         int sk = amount <= 0 ? 1 : amount;
-                        if (TryReflectGlobalHit(self, t, "时停", c => c.TurnSkip = (byte)Mathf.Clamp(c.TurnSkip + sk, 0, 255)))
+                        if (TryReflectGlobalHit(self, t, "时停", c => TurnStatusManager.ApplyTurnSkip(c, t, sk)))
                             continue;
-                        t.TurnSkip = (byte)Mathf.Clamp(t.TurnSkip + sk, 0, 255);
+                        TurnStatusManager.ApplyTurnSkip(t, self, sk);
                         t.PlayTeleportFX(true);
                         NativeAssetVault.PopWorldText(t, "时停冻结!", WorldTextType.Damage, 1.8f);
                     }
@@ -8427,8 +8774,11 @@ namespace ItemForge
                             if (owned.Count > 0)
                             {
                                 int idx = owned[ForgeRand.Range(0, owned.Count)];
-                                t.EditInventory(idx, (byte)Mathf.Max(0, t.inventory[idx] - 1), true);
-                                self.GiveItem((byte)idx, true, Vector3.zero);
+                                if (ZP.Net.NetSystem.IsServer)
+                                {
+                                    t.EditInventory(idx, (byte)Mathf.Max(0, t.inventory[idx] - 1), true);
+                                    self.GiveItem((byte)idx, true, Vector3.zero);
+                                }
                                 // X02: 若偷到对方背包里的木马假道具，木马陷阱随道具转移到偷包者身上！
                                 TrojanItemManager.TransferSlot(t, self, idx);
                                 var stolenDet = GameManager.GetItemFromItemIndex(idx);
