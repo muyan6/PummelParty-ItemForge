@@ -1,7 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import JavaScriptObfuscator from 'javascript-obfuscator';
@@ -13,7 +14,7 @@ const payloadSrcDir = path.join(repoRoot, 'ItemForge-Pack', 'payload');
 const shellDir = path.join(managerRoot, 'desktop-shell');
 const webview2Dir = path.join(shellDir, 'webview2');
 const buildTmpDir = path.join(managerRoot, 'build-release');
-const version = '1.2.6';
+const version = '1.2.7';
 const releaseRepoBase = 'https://gitee.com/huasjj/pummel-toybox-release';
 const releaseRoot = path.join(repoRoot, 'release');
 const outDir = path.join(releaseRoot, `ItemForgeStudio-v${version}-win64`);
@@ -134,8 +135,59 @@ function assertNoPlaintext(buf, label, needles) {
   }
 }
 
+function runWorkspaceGate(phase) {
+  if (process.env.SKIP_WORKSPACE_GATE === '1') {
+    console.warn(`[gate] 已设置 SKIP_WORKSPACE_GATE=1，跳过 ${phase} 工作区门禁`);
+    return;
+  }
+  const wsRoot = path.resolve(repoRoot, '..');
+  const wsScript = path.join(wsRoot, '_toolkit', 'workspace.py');
+  const catalogPath = path.join(wsRoot, '_workspace', 'projects.json');
+  if (!existsSync(wsScript) || !existsSync(catalogPath)) {
+    console.log(`[gate] 独立目录模式（未检测到所属工作区），跳过 ${phase} 工作区门禁`);
+    return;
+  }
+  const py = process.env.PYTHON || 'python';
+  const env = { ...process.env, PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1' };
+  const args =
+    phase === 'pre-pack'
+      ? ['-B', '-X', 'utf8', wsScript, 'release', '--code-only', 'party']
+      : [
+          '-I',
+          '-B',
+          '-X',
+          'utf8',
+          path.join(wsRoot, '_toolkit', 'release', 'verify_release.py'),
+          'party',
+          '--root',
+          repoRoot,
+          '--version',
+          version,
+          '--require-all',
+          '--dll-dir',
+          path.join(payloadSrcDir, 'ItemForge'),
+        ];
+  const res = spawnSync(py, args, { cwd: wsRoot, env, encoding: 'utf8' });
+  if (res.error) {
+    throw new Error(`[gate] 无法执行工作区 ${phase} 校验 (${py}): ${res.error.message}`);
+  }
+  if (res.status !== 0) {
+    const detail = `${res.stdout || ''}\n${res.stderr || ''}`.trim();
+    throw new Error(`[gate] 工作区 ${phase} 门禁未通过：\n${detail}`);
+  }
+  console.log(`[gate] 工作区 ${phase} 门禁通过`);
+}
+
 async function main() {
+  const flags = new Set(process.argv.slice(2).filter((arg) => arg.startsWith('--')));
+  const preflightOnly = flags.has('--preflight-only');
+  const verifyPackOnly = flags.has('--verify-pack-only');
   console.log(`=== Building ItemForge Studio v${version} 4-Layer Hardened Single-File Release ===`);
+  if (verifyPackOnly) {
+    runWorkspaceGate('post-pack');
+    console.log('[gate] --verify-pack-only 完成');
+    return;
+  }
 
   // 0. Pre-release consistency & Layer 1/2 DLL hardening gate
   const parityPairs = [
@@ -156,6 +208,11 @@ async function main() {
     throw new Error('[HardeningGate] ItemForge.dll 内检测到未加密的原始 PNG 文件头！');
   }
   console.log('[gate] Source/payload parity & Layer 1/2 DLL hardening verified.');
+  runWorkspaceGate('pre-pack');
+  if (preflightOnly) {
+    console.log('[gate] --preflight-only 完成，未执行打包');
+    return;
+  }
 
   // 1. Build frontend dist/ and obfuscate JS bundles into in-memory map (zero dist/ on disk)
   run('pnpm', ['run', 'build'], managerRoot);
@@ -436,7 +493,7 @@ async function main() {
   }
   console.log('[gate] Staged installation directory verified: strictly 6 files, 0 plaintext web/icon/json assets.');
 
-  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.2.6_x64-setup.exe)
+  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.2.7_x64-setup.exe)
   const makensis = await resolveMakensis();
   const nsiScript = path.join(shellDir, 'installer.nsi');
   run(
@@ -463,9 +520,10 @@ async function main() {
     modVersion: version,
     releasedAt: new Date().toISOString().slice(0, 10),
     changelog: [
-      '彻底修复「绝对零度·时停」导致人机与真人直接卡死的底层缺陷：弃用有死锁缺陷的原版 TurnSkip 字段，改由托管状态安全冻结回合，展示冻结提示后由房主派发标准 EndTurn 顺滑推进到下一位',
-      '联机自动全量同步房主自定义道具名称、简介、效果与启用开关：房主在工坊改了道具效果或简介后，所有客机进房即可在背包与发奖弹窗实时看到房主最新简介与效果，增删/开关道具自动校平槽位且切小游戏不丢失，退房自动还原不污染本地配置',
-      '顺手修复 3 处同类隐患：补齐「顺手牵羊吸盘袋」服务端背包写入守卫、修复套仙人掌/礼盒时状态变化导致角色本体穿模、修正顶部状态栏步数预览漏显火箭靴/大铅球/纸片人的问题',
+      '彻底修复联机“自己视角正常动了、其他人看着卡住不动”的根因：补齐取消瞄准/AI跳过/无效道具全房同步关闭背包，并新增全房拍骰状态纠偏护栏与协程白名单恢复',
+      '彻底修复走路卡死后按 Ctrl+Shift+F9 导致岔路不动：移除会往队列塞幽灵移动动作的误调，按真实卡死阶段由房主权威收尾并清理残余岔路箭头',
+      '全道具与原版引擎深度联动加固：修复大富翁双扣过路费失步与晚到 EndTurn 吞包、2v2 小游戏赌约结算、客机同步增删道具动态重建背包 UI、原版一击必杀/皮纳塔/无限道具/双倍速修改器兼容、电磁囚禁(TwitchMapEvent)兼容、安全套仙人掌防僵尸模型泄漏、隐身/变鸡防原版显形穿模，因果律反弹镜现同步反制原版攻击武器',
+      '工坊防混淆优化：明确区分「导入/导出配表 (.json)」与「导出故障日志 (.txt)」，并在导入导出弹窗顶部提供一键导出故障诊断日志入口',
     ],
     appDownloadUrl: `${releaseRepoBase}/releases/download/v${version}/ItemForgeStudio_${version}_x64-setup.exe`,
     appSha256: setupHash,
@@ -494,6 +552,7 @@ async function main() {
   );
 
   await fs.rm(buildTmpDir, { recursive: true, force: true });
+  runWorkspaceGate('post-pack');
 
   const setupStat = await fs.stat(outSetupExe);
   const payloadPkgStat = await fs.stat(outPayloadPkg);

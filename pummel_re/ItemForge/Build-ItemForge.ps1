@@ -114,6 +114,34 @@ if ($mainSrc -notmatch 'class ExactDiceSession[\s\S]{0,900}IsLocalInteractiveOwn
 if ($mainSrc -match 'case "(?:mass_)?skip":[\s\S]{0,700}\.TurnSkip\s*=\s*\(byte\)') {
     throw '[StaticGate] skip/mass_skip must use TurnStatusManager.ApplyTurnSkip, never broken native BoardPlayer.TurnSkip'
 }
+if ($mainSrc -notmatch 'typeof\(Patch_BoardPlayer_HitDice\)') {
+    throw '[StaticGate] Patch_BoardPlayer_HitDice must be registered in Harmony patchTypes'
+}
+if ($mainSrc -notmatch 'typeof\(Patch_BoardModifier_ModifyAppliedDamage\)') {
+    throw '[StaticGate] Patch_BoardModifier_ModifyAppliedDamage must be registered in Harmony patchTypes'
+}
+if ($mainSrc -notmatch 'typeof\(Patch_BoardPlayer_SetVisible\)') {
+    throw '[StaticGate] Patch_BoardPlayer_SetVisible must be registered in Harmony patchTypes'
+}
+if ($mainSrc -match '\.\s*EquipCactus\(\)' -and ($mainSrc | Select-String -Pattern '\.\s*EquipCactus\(\)' -AllMatches).Matches.Count -gt 1) {
+    throw '[StaticGate] Direct EquipCactus() calls must go through NativeAssetVault.SafeEquipCactus to prevent orphan cactus leaks'
+}
+if ($mainSrc -notmatch 'BoardModifier\.ShouldConsumeItems\(\)') {
+    throw '[StaticGate] Custom item cast must respect native BoardModifier.ShouldConsumeItems()'
+}
+if ($mainSrc -notmatch 'RebuildInventoryUI\(\)') {
+    throw '[StaticGate] ApplyRuntimeDefsToItemList must call RebuildInventoryUI() after ItemList.Setup()'
+}
+if ($mainSrc -match 'TrySafeUnstuck[\s\S]{0,4000}board\.EndInteractionSession\(') {
+    throw '[StaticGate] TrySafeUnstuck must never blindly call board.EndInteractionSession(...) which queues phantom ActionMovePlayer'
+}
+if ($mainSrc -notmatch 'internal static void Cancel\(bool restoreTurn\)[\s\S]{0,1400}SimpleBoardAction\.CloseInventory') {
+    throw '[StaticGate] ForgeAimSession.Cancel must queue SimpleBoardAction.CloseInventory in multiplayer'
+}
+$boardModesSrc = Get-Content (Join-Path $scriptDir 'ItemForge.BoardModes.cs') -Raw -Encoding UTF8
+if ($boardModesSrc -notmatch 'int goldBeforeRent\s*=\s*cur\.Gold') {
+    throw '[StaticGate] BoardModesManager must snapshot goldBeforeRent before RemoveGold to prevent Host/Guest buyout desync'
+}
 $netExtSrc = Get-Content (Join-Path $scriptDir 'ItemForge.NetExtensions.cs') -Raw -Encoding UTF8
 if ($netExtSrc -notmatch 'Forge\.ApplyRuntimeDefsToItemList\(') {
     throw '[StaticGate] ForgeNetExtensions must sync host item names & descriptions into GameManager.ItemList'

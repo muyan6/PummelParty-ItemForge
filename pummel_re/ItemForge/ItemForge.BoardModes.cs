@@ -87,6 +87,8 @@ namespace ItemForge
         private static GameObject _shopVisual;
         private static Transform _shopCrystal;
 
+        private static readonly System.Reflection.FieldInfo F_BoardCurrentAction = HarmonyLib.AccessTools.Field(typeof(GameBoardController), "currentAction");
+
         // EndTurn 无死锁暂停门控与交互弹窗状态
         private static int _completedTurnEpoch = -1;
         private static int _promptTurnEpoch = -1;
@@ -553,8 +555,24 @@ namespace ItemForge
             if (TurnStatusManager.IsCurrentTurnSkipped(epoch)) return true;
             if (_completedTurnEpoch == epoch) return true;
 
-            // 若已有弹窗打开且属于本回合，保持等待
-            if (_promptMode != PromptMode.None) return false;
+            // 联机防乱序死锁：若当前正在执行房主广播的 ActionSimple(EndTurn) 且本地仍在弹窗等待，
+            // 说明房主已权威完结该弹窗（仅 BoardModesSync RPC 晚到 1 帧），必须立即放行 EndTurn 防止客机吞掉回合结束！
+            if (_promptMode != PromptMode.None)
+            {
+                try
+                {
+                    var curAct = F_BoardCurrentAction != null ? F_BoardCurrentAction.GetValue(board) as ActionSimple : null;
+                    if (curAct != null && curAct.SimpleAction == SimpleBoardAction.EndTurn)
+                    {
+                        ForgeDiagnostics.Record("BoardModes", "Pass through authoritative ActionSimple(EndTurn) while prompt open epoch=" + epoch);
+                        ClosePrompt();
+                        _completedTurnEpoch = epoch;
+                        return true;
+                    }
+                }
+                catch { }
+                return false;
+            }
 
             var node = cur.CurrentNode;
             bool isAi = cur.GamePlayer != null && cur.GamePlayer.IsAI;
@@ -620,9 +638,10 @@ namespace ItemForge
                         return true;
                     }
 
-                    // 对手领地 → 立刻扣过路费 + 可选强行收购
+                    // 对手领地 → 立刻扣过路费 + 可选强行收购（先快照扣租前钥匙数，防止房主侧 RemoveGold 后二次扣除导致房主/客机 canBuyout 失步！）
+                    int goldBeforeRent = cur.Gold;
                     int rent = RentForLevel(tile.level);
-                    int paid = Mathf.Min(rent, Mathf.Max(0, cur.Gold));
+                    int paid = Mathf.Min(rent, Mathf.Max(0, goldBeforeRent));
                     if (paid > 0)
                     {
                         var owner = TurnStatusManager.FindByGlobalId(tile.ownerGlobalId);
@@ -646,7 +665,7 @@ namespace ItemForge
                         NativeAssetVault.PopWorldText(cur, "身无分文免交过路费!", WorldTextType.Static, 1.8f);
                     }
 
-                    int remGold = Mathf.Max(0, cur.Gold - paid);
+                    int remGold = Mathf.Max(0, goldBeforeRent - paid);
                     bool canBuyout = tile.level < 3 && remGold >= BuyoutCostForLevel(tile.level);
                     if (canBuyout && !cur.ForceTurnEnd)
                     {

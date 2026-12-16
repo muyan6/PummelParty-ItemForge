@@ -128,7 +128,7 @@ export function SyncPanel({
             className="toy-btn inline-flex items-center gap-1.5 rounded-xl bg-[#FFF3CD] px-3.5 py-2 text-xs font-black text-[#181512] disabled:opacity-45"
           >
             <FileText className="h-3.5 w-3.5" />
-            导出诊断日志
+            导出故障日志 (.txt)
           </button>
 
           <button

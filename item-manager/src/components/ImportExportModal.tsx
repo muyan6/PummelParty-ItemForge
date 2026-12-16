@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, FileJson, Upload, X } from 'lucide-react';
+import { Download, FileJson, FileText, Upload, X } from 'lucide-react';
 import { api } from '../api/client';
 import { bindDialogFocusRecovery, cycleDialogFocus } from './dialogFocus';
 
@@ -8,6 +8,7 @@ interface ImportExportModalProps {
   busy: boolean;
   onClose: () => void;
   onImportJson: (items: unknown[]) => Promise<void>;
+  onExportDiagnostics?: () => Promise<void>;
   onNotify: (msg: string, type?: 'success' | 'error') => void;
 }
 
@@ -16,6 +17,7 @@ export function ImportExportModal({
   busy,
   onClose,
   onImportJson,
+  onExportDiagnostics,
   onNotify,
 }: ImportExportModalProps) {
   const [jsonText, setJsonText] = useState('');
@@ -131,6 +133,28 @@ export function ImportExportModal({
         </div>
 
         <div className="bg-[#FAF6EE] p-6 space-y-5">
+          {onExportDiagnostics && (
+            <div className="rounded-xl border-2 border-[#181512] bg-[#FFF3CD] p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-black text-[#181512]">要反馈游戏卡死 / 联机异常？请导故障日志 (.txt)</h3>
+                <p className="mt-1 text-xs font-medium text-[#5E564E]">
+                  下方的 <code className="font-mono-num font-bold">.json</code> 仅是道具配置表，不包含报错堆栈。反馈 Bug 请点右侧导出 <code className="font-mono-num font-bold">ItemForge-Diagnostics-*.txt</code> 发群！
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busy || downloading}
+                onClick={async () => {
+                  await onExportDiagnostics();
+                }}
+                className="toy-btn inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#181512] px-4 py-2 text-xs font-black text-[#FFE27A] disabled:opacity-45"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                直接导出故障诊断日志 (.txt)
+              </button>
+            </div>
+          )}
+
           <div className="toy-panel rounded-xl p-4">
             <h3 className="text-sm font-black text-[#181512]">发给开黑好友（一键同步同款整蛊池）</h3>
             <p className="mt-1 text-xs font-medium text-[#5E564E]">

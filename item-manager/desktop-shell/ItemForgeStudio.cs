@@ -327,7 +327,7 @@ namespace ItemForgeStudioHost
             _url = url;
             _onShutdown = onShutdown;
 
-            Text = "ItemForge Studio v1.2.4 · 揍击派对道具工坊";
+            Text = "ItemForge Studio v1.2.7 · 揍击派对道具工坊";
             StartPosition = FormStartPosition.CenterScreen;
             Size = new Size(1360, 860);
             MinimumSize = new Size(960, 640);
