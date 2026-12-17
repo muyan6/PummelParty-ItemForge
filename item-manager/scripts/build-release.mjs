@@ -14,7 +14,7 @@ const payloadSrcDir = path.join(repoRoot, 'ItemForge-Pack', 'payload');
 const shellDir = path.join(managerRoot, 'desktop-shell');
 const webview2Dir = path.join(shellDir, 'webview2');
 const buildTmpDir = path.join(managerRoot, 'build-release');
-const version = '1.2.7';
+const version = '1.2.8';
 const releaseRepoBase = 'https://gitee.com/huasjj/pummel-toybox-release';
 const releaseRoot = path.join(repoRoot, 'release');
 const outDir = path.join(releaseRoot, `ItemForgeStudio-v${version}-win64`);
@@ -493,7 +493,7 @@ async function main() {
   }
   console.log('[gate] Staged installation directory verified: strictly 6 files, 0 plaintext web/icon/json assets.');
 
-  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.2.7_x64-setup.exe)
+  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.2.8_x64-setup.exe)
   const makensis = await resolveMakensis();
   const nsiScript = path.join(shellDir, 'installer.nsi');
   run(
@@ -520,10 +520,10 @@ async function main() {
     modVersion: version,
     releasedAt: new Date().toISOString().slice(0, 10),
     changelog: [
-      '彻底修复联机“自己视角正常动了、其他人看着卡住不动”的根因：补齐取消瞄准/AI跳过/无效道具全房同步关闭背包，并新增全房拍骰状态纠偏护栏与协程白名单恢复',
-      '彻底修复走路卡死后按 Ctrl+Shift+F9 导致岔路不动：移除会往队列塞幽灵移动动作的误调，按真实卡死阶段由房主权威收尾并清理残余岔路箭头',
-      '全道具与原版引擎深度联动加固：修复大富翁双扣过路费失步与晚到 EndTurn 吞包、2v2 小游戏赌约结算、客机同步增删道具动态重建背包 UI、原版一击必杀/皮纳塔/无限道具/双倍速修改器兼容、电磁囚禁(TwitchMapEvent)兼容、安全套仙人掌防僵尸模型泄漏、隐身/变鸡防原版显形穿模，因果律反弹镜现同步反制原版攻击武器',
-      '工坊防混淆优化：明确区分「导入/导出配表 (.json)」与「导出故障日志 (.txt)」，并在导入导出弹窗顶部提供一键导出故障诊断日志入口',
+      '彻底解决部分玩家点检查更新报「离线或无法连接发布仓: fetch failed」：桌面壳启动后端时自动继承 Windows 系统代理并开启 NODE_USE_ENV_PROXY，后端直连失败自动降级 Windows 原生 .NET HttpClient（原生支持系统代理/PAC 与系统根证书库）',
+      '新增 GitHub 官方 Release 备用源与镜像下载回退：Gitee 不可达或海外网络波动时自动切换官方 GitHub 源并做同等 64 位 SHA-256 强校验',
+      '错误诊断全面细化与前端防刷屏：自动展开 fetch failed 底层错误码为可读中文提示（连接超时/DNS/代理拒绝/证书异常），连点检查更新时同文案 Toast 自动合并去重',
+      '包含 v1.2.7 全部联机单端卡死、Ctrl+Shift+F9 岔路修复与 20+ 项全道具/原版引擎联动加固',
     ],
     appDownloadUrl: `${releaseRepoBase}/releases/download/v${version}/ItemForgeStudio_${version}_x64-setup.exe`,
     appSha256: setupHash,

@@ -10,8 +10,8 @@ using Newtonsoft.Json;
 using TMPro;
 using UnityEngine;
 
-[assembly: System.Reflection.AssemblyVersion("1.2.7.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("ItemForge v1.2.7")]
+[assembly: System.Reflection.AssemblyVersion("1.2.8.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("ItemForge v1.2.8")]
 
 namespace ItemForge
 {
@@ -126,7 +126,7 @@ namespace ItemForge
     internal static class ForgeNetSync
     {
         internal const ushort MAGIC_EVENT_TYPE = 0xF09E;
-        internal const int PROTOCOL_VERSION = 10207; // v1.2.7
+        internal const int PROTOCOL_VERSION = 10208; // v1.2.8
         private const byte MSG_CLIENT_CAST_REQ = 1;
         private const byte MSG_HOST_EXEC_SYNC = 2;
         private const byte MSG_EXACT_DICE_REQ = 3;
@@ -2451,7 +2451,7 @@ namespace ItemForge
     }
 
     // ============================ 插件入口 ============================
-    [BepInPlugin("yg.pummel.itemforge", "Pummel Party Item Forge", "1.2.7")]
+    [BepInPlugin("yg.pummel.itemforge", "Pummel Party Item Forge", "1.2.8")]
     public class ItemForgePlugin : BaseUnityPlugin
     {
         internal static ItemForgePlugin Instance;
@@ -2613,7 +2613,7 @@ namespace ItemForge
                     Log.LogError("[ItemForge] Harmony 挂钩失败 " + patchTypes[i].Name + ": " + pe);
                 }
             }
-            Log.LogInfo("[ItemForge] v1.2.7 就绪（Harmony " + patchedOk + "/" + patchTypes.Length + " | 70种效果底座 + 复合积木 + 48件道具 + 大富翁买地/流动黑市）");
+            Log.LogInfo("[ItemForge] v1.2.8 就绪（Harmony " + patchedOk + "/" + patchTypes.Length + " | 70种效果底座 + 复合积木 + 48件道具 + 大富翁买地/流动黑市）");
         }
 
         internal static void RunFX(IEnumerator routine)
@@ -2636,7 +2636,7 @@ namespace ItemForge
         {
             if (!Cfg.banner) return;
             Log.LogInfo("==================================================");
-            Log.LogInfo("  Pummel Party Item Forge v1.2.7   by " + Cfg.author);
+            Log.LogInfo("  Pummel Party Item Forge v1.2.8   by " + Cfg.author);
             Log.LogInfo("  70种效果底座 + 复合积木连招 + 48件内置道具 + 可选扩展玩法");
             if (!string.IsNullOrEmpty(Cfg.communityText))
                 Log.LogInfo("  " + Cfg.communityText);
@@ -2768,14 +2768,14 @@ namespace ItemForge
                 if (Time.unscaledTime - _boardActiveSince < 5f || Mathf.Abs(_gameSpeed - 1f) > 0.01f)
                 {
                     string hud = CanOpenSandbox(board)
-                        ? ("ItemForge v1.2.7 · [F8] 单机沙盒 (倍速:" + _gameSpeed + "x)")
-                        : "ItemForge v1.2.7 已就绪 · 脱困 [Ctrl+Shift+F9]";
+                        ? ("ItemForge v1.2.8 · [F8] 单机沙盒 (倍速:" + _gameSpeed + "x)")
+                        : "ItemForge v1.2.8 已就绪 · 脱困 [Ctrl+Shift+F9]";
                     GUI.Box(new Rect(Screen.width * 0.5f - 175f, 8f, 350f, 24f), hud);
                 }
                 return;
             }
 
-            _winRect = GUI.Window(902026, _winRect, DrawSandboxWindow, "ItemForge v1.2.7 单机测试沙盒 [F8 隐藏]");
+            _winRect = GUI.Window(902026, _winRect, DrawSandboxWindow, "ItemForge v1.2.8 单机测试沙盒 [F8 隐藏]");
         }
 
         private void DrawSandboxWindow(int winId)

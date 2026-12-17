@@ -105,13 +105,46 @@ export function App() {
   const [footerCopied, setFooterCopied] = useState(false);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const toastTimersRef = useRef<Map<number, number>>(new Map());
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      for (const timerId of timers.values()) {
+        window.clearTimeout(timerId);
+      }
+      timers.clear();
+    };
+  }, []);
 
   const notify = useCallback((text: string, type: 'success' | 'error' = 'success') => {
     const id = Date.now() + Math.random();
-    setToasts((prev) => [...prev.slice(-3), { id, text, type }]);
-    window.setTimeout(() => {
+    const durationMs = type === 'error' ? 5200 : 3800;
+    setToasts((prev) => {
+      const existing = prev.find((t) => t.text === text && t.type === type);
+      if (existing) {
+        const oldTimer = toastTimersRef.current.get(existing.id);
+        if (oldTimer !== undefined) {
+          window.clearTimeout(oldTimer);
+          toastTimersRef.current.delete(existing.id);
+        }
+        return [...prev.filter((t) => t.id !== existing.id), { id, text, type }];
+      }
+      const trimmed = prev.slice(-2);
+      for (const dropped of prev.slice(0, Math.max(0, prev.length - 2))) {
+        const oldTimer = toastTimersRef.current.get(dropped.id);
+        if (oldTimer !== undefined) {
+          window.clearTimeout(oldTimer);
+          toastTimersRef.current.delete(dropped.id);
+        }
+      }
+      return [...trimmed, { id, text, type }];
+    });
+    const timer = window.setTimeout(() => {
+      toastTimersRef.current.delete(id);
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3800);
+    }, durationMs);
+    toastTimersRef.current.set(id, timer);
   }, []);
 
   const refreshAll = useCallback(async () => {
@@ -439,7 +472,7 @@ export function App() {
   const handleInstallFull = async () => {
     if (busy) return;
     const isInstalled = Boolean(gameStatus?.bepInExInstalled);
-    const verLabel = remoteStatus?.localModVersion || '1.2.7';
+    const verLabel = remoteStatus?.localModVersion || '1.2.8';
     const msg = isInstalled
       ? `将重新部署完整 BepInEx + ItemForge v${verLabel} 并自动同步当前全部道具与设置。安装前请确保已退出游戏。继续？`
       : `将向游戏目录一步到位安装完整 BepInEx + ItemForge v${verLabel} 并自动同步当前道具与设置，装完直接就能开玩！请确保已退出游戏。继续？`;
@@ -667,7 +700,7 @@ export function App() {
               <div className="flex items-center gap-2">
                 <span className="text-lg font-black tracking-tight text-[#181512]">揍击整蛊工坊</span>
                 <span className="font-mono-num rounded-md border-2 border-[#181512] bg-[#FFE27A] px-1.5 py-0.5 text-[10px] font-black text-[#181512]">
-                  v{remoteStatus?.localModVersion || remoteStatus?.localAppVersion || '1.2.7'}
+                  v{remoteStatus?.localModVersion || remoteStatus?.localAppVersion || '1.2.8'}
                 </span>
               </div>
               <p className="text-[11px] font-bold text-[#6E6459]">PUMMEL TOYBOX · 70 效果底座 & 复合积木工坊</p>
@@ -1628,7 +1661,7 @@ export function App() {
         <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6 text-xs">
           <div className="flex flex-wrap items-center gap-2 font-bold text-[#453E38]">
             <span className="rounded border border-[#181512] bg-[#FFE27A] px-1.5 py-0.5 text-[11px] font-black text-[#181512]">
-              ItemForge Studio v{remoteStatus?.localAppVersion || '1.2.7'} · Mod v{remoteStatus?.localModVersion || '1.2.7'}
+              ItemForge Studio v{remoteStatus?.localAppVersion || '1.2.8'} · Mod v{remoteStatus?.localModVersion || '1.2.8'}
             </span>
             <span>作者：{config?.author || '春风肩上停'}</span>
             <span className="text-[#8C8275]">·</span>

@@ -8,12 +8,15 @@ import { WorkspaceStorage } from '../server/storage.js';
 import { GameSyncService } from '../server/gameSync.js';
 import { decodeItemsIfDat, decryptIfPkg, encodeItemsIfDat, encryptIfPkg, isIfPkgBuffer } from '../server/cryptoVault.js';
 import {
+  GITHUB_LATEST_RELEASE_API,
+  GITHUB_RELEASE_REPO_BASE,
   LOCAL_APP_VERSION,
   RemoteUpdateService,
   assertSafeRedirectHopUrl,
   assertTrustedExternalUrl,
   assertTrustedReleaseUrl,
   compareSemver,
+  formatNetworkError,
   hashPasscode,
   RELEASE_REPO_BASE,
 } from '../server/remoteUpdate.js';
@@ -1572,5 +1575,120 @@ describe('ItemForge Studio Backend API & Contracts', () => {
       body: JSON.stringify({ force: false }),
     });
     expect(uninstRes.status).toBe(200);
+  });
+
+  it('远端更新网络兼容性：错误码细化、Windows 原生栈兜底、GitHub 备用源与镜像下载回退', async () => {
+    // 1. 错误码展开（杜绝只显示模糊的 fetch failed）
+    const timeoutErr = Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('Connect Timeout Error'), { code: 'UND_ERR_CONNECT_TIMEOUT' }),
+    });
+    expect(formatNetworkError(timeoutErr)).toMatch(/连接超时.*UND_ERR_CONNECT_TIMEOUT/);
+
+    const certErr = Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('unable to verify the first certificate'), { code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' }),
+    });
+    expect(formatNetworkError(certErr)).toMatch(/HTTPS 证书.*UNABLE_TO_VERIFY_LEAF_SIGNATURE/);
+
+    const dnsErr = Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('getaddrinfo ENOTFOUND gitee.com'), { code: 'ENOTFOUND' }),
+    });
+    expect(formatNetworkError(dnsErr)).toMatch(/域名解析失败.*ENOTFOUND/);
+
+    // 2. 官方双源白名单：允许 Gitee + GitHub 官方仓，拒绝其他域名
+    expect(
+      assertTrustedReleaseUrl(`${GITHUB_RELEASE_REPO_BASE}/releases/download/v9.2.0/ItemForge-Payload_9.2.0.ifpkg`).hostname
+    ).toBe('github.com');
+    expect(() => assertTrustedReleaseUrl('https://github.com/other/repo/releases/download/v1.0.0/a.exe')).toThrow();
+
+    // 3. Node fetch 抛代理/网络异常时自动触发 nativeFallback 兜底成功拿清单
+    const fakeSha = 'c'.repeat(64);
+    let nativeCalls = 0;
+    const svcNative = new RemoteUpdateService({
+      dataDir: path.join(tmpRoot, 'net-native-data'),
+      fetchImpl: async () => {
+        throw timeoutErr;
+      },
+      nativeFallback: async () => {
+        nativeCalls++;
+        return {
+          status: 200,
+          body: Buffer.from(
+            JSON.stringify({
+              appVersion: '9.2.0',
+              modVersion: '9.2.0',
+              appDownloadUrl: `${RELEASE_REPO_BASE}/releases/download/v9.2.0/ItemForgeStudio_9.2.0_x64-setup.exe`,
+              appSha256: fakeSha,
+              payloadDownloadUrl: `${RELEASE_REPO_BASE}/releases/download/v9.2.0/ItemForge-Payload_9.2.0.ifpkg`,
+              payloadSha256: fakeSha,
+            }),
+            'utf8'
+          ),
+        };
+      },
+      enableGithubFallback: false,
+    });
+    const stNative = await svcNative.checkStatus('');
+    expect(nativeCalls).toBe(1);
+    expect(stNative.remoteChecked).toBe(true);
+    expect(stNative.remoteError).toBeNull();
+    expect(stNative.hasAppUpdate).toBe(true);
+
+    // 4. Gitee 主源不可达时自动切换 GitHub Release 备用源并解析 SHA256SUMS.txt
+    const ghExeSha = 'd'.repeat(64);
+    const ghPkgSha = 'e'.repeat(64);
+    const ghMockFetch: typeof fetch = async (input) => {
+      const u = String(input);
+      if (u.startsWith(RELEASE_REPO_BASE)) {
+        throw dnsErr;
+      }
+      if (u === GITHUB_LATEST_RELEASE_API) {
+        return new Response(
+          JSON.stringify({
+            tag_name: 'v9.3.0',
+            published_at: '2026-12-17T12:00:00Z',
+            body: '## v9.3.0\n- 增强网络兼容性',
+            assets: [
+              { name: 'SHA256SUMS.txt', browser_download_url: `${GITHUB_RELEASE_REPO_BASE}/releases/download/v9.3.0/SHA256SUMS.txt` },
+              { name: 'ItemForgeStudio_9.3.0_x64-setup.exe', browser_download_url: `${GITHUB_RELEASE_REPO_BASE}/releases/download/v9.3.0/ItemForgeStudio_9.3.0_x64-setup.exe` },
+              { name: 'ItemForge-Payload_9.3.0.ifpkg', browser_download_url: `${GITHUB_RELEASE_REPO_BASE}/releases/download/v9.3.0/ItemForge-Payload_9.3.0.ifpkg` },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (u.endsWith('/SHA256SUMS.txt')) {
+        return new Response(
+          `${ghExeSha}  ItemForgeStudio_9.3.0_x64-setup.exe\r\n${ghPkgSha}  ItemForge-Payload_9.3.0.ifpkg\r\n`,
+          { status: 200 }
+        );
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const svcGithub = new RemoteUpdateService({
+      dataDir: path.join(tmpRoot, 'net-gh-data'),
+      fetchImpl: ghMockFetch,
+      enableGithubFallback: true,
+    });
+    const stGh = await svcGithub.checkStatus('');
+    expect(stGh.remoteChecked).toBe(true);
+    expect(stGh.remoteError).toBeNull();
+    expect(stGh.hasAppUpdate).toBe(true);
+    expect(stGh.hasModUpdate).toBe(true);
+    expect(stGh.remoteManifest?.appVersion).toBe('9.3.0');
+    expect(stGh.remoteManifest?.appDownloadUrl).toBe(`${GITHUB_RELEASE_REPO_BASE}/releases/download/v9.3.0/ItemForgeStudio_9.3.0_x64-setup.exe`);
+    expect(stGh.remoteManifest?.payloadSha256).toBe(ghPkgSha);
+
+    // 5. 两个源全失败时返回细化错误原因（含中文诊断 + 底层错误码，不再只显示 fetch failed）
+    const svcAllFail = new RemoteUpdateService({
+      dataDir: path.join(tmpRoot, 'net-fail-data'),
+      fetchImpl: async () => {
+        throw timeoutErr;
+      },
+      enableGithubFallback: true,
+    });
+    const stFail = await svcAllFail.checkStatus('');
+    expect(stFail.remoteChecked).toBe(false);
+    expect(stFail.remoteError).toMatch(/连接超时.*UND_ERR_CONNECT_TIMEOUT/);
   });
 });

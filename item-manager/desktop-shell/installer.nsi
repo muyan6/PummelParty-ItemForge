@@ -1,11 +1,11 @@
-; ItemForge Studio v1.2.7 NSIS Single-File Installer (Unicode)
+; ItemForge Studio v1.2.8 NSIS Single-File Installer (Unicode)
 Unicode true
 SetCompressor /SOLID lzma
 
 !include "MUI2.nsh"
 
 !define APP_NAME "ItemForge Studio"
-!define APP_VERSION "1.2.7"
+!define APP_VERSION "1.2.8"
 !define APP_PUBLISHER "ItemForge"
 !define APP_EXE "ItemForgeStudio.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ItemForgeStudio"

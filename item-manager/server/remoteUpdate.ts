@@ -15,14 +15,72 @@ import { extractArchiveOrIfPkg } from './cryptoVault.js';
 
 const execFileAsync = promisify(execFile);
 
-export const LOCAL_APP_VERSION = '1.2.7';
-export const LOCAL_MOD_VERSION = '1.2.7';
+export const LOCAL_APP_VERSION = '1.2.8';
+export const LOCAL_MOD_VERSION = '1.2.8';
 export const RELEASE_REPO_BASE = 'https://gitee.com/huasjj/pummel-toybox-release';
+export const GITHUB_RELEASE_REPO_BASE = 'https://github.com/muyan6/PummelParty-ItemForge';
+export const GITHUB_LATEST_RELEASE_API = 'https://api.github.com/repos/muyan6/PummelParty-ItemForge/releases/latest';
+export const TRUSTED_RELEASE_PREFIXES = [`${RELEASE_REPO_BASE}/`, `${GITHUB_RELEASE_REPO_BASE}/`] as const;
 export const DEFAULT_MANIFEST_URL = `${RELEASE_REPO_BASE}/raw/master/latest.json`;
 export const PUMMEL_PARTY_STEAM_APP_ID = '880940';
 
 export { DEFAULT_COMMUNITY_CONFIG, RemoteReleaseManifestSchema };
 export type { RemoteReleaseManifest, RemoteStatusResponse };
+
+export function isTrustedReleaseUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const normalized = parsed.toString();
+    return TRUSTED_RELEASE_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+  } catch {
+    return false;
+  }
+}
+
+export function formatNetworkError(err: unknown): string {
+  if (err instanceof InvalidOperationError) return err.message;
+  const codes: string[] = [];
+  const messages: string[] = [];
+  const visited = new Set<unknown>();
+  let cur: unknown = err;
+  while (cur && typeof cur === 'object' && !visited.has(cur)) {
+    visited.add(cur);
+    const rec = cur as { code?: unknown; name?: unknown; message?: unknown; cause?: unknown; errors?: unknown[] };
+    if (typeof rec.code === 'string' && rec.code) codes.push(rec.code);
+    if (typeof rec.name === 'string' && rec.name && rec.name !== 'Error' && rec.name !== 'TypeError') {
+      codes.push(rec.name);
+    }
+    if (typeof rec.message === 'string' && rec.message.trim()) {
+      messages.push(rec.message.trim());
+    }
+    if (Array.isArray(rec.errors) && rec.errors.length > 0) {
+      cur = rec.errors[0];
+      continue;
+    }
+    cur = rec.cause;
+  }
+  const codeText = codes.join(' ');
+  const detailMsg = messages.find((m) => m.toLowerCase() !== 'fetch failed') || messages[0] || String(err);
+  const codeTag = codes[0] ? ` [${codes[0]}]` : '';
+
+  if (/TimeoutError|AbortError|UND_ERR_CONNECT_TIMEOUT|ETIMEDOUT|timed out/i.test(`${codeText} ${detailMsg}`)) {
+    return `连接超时（网络波动或系统代理拦截）${codeTag}`;
+  }
+  if (/ENOTFOUND|EAI_AGAIN|NameResolutionFailure/i.test(`${codeText} ${detailMsg}`)) {
+    return `域名解析失败（请检查网络或 DNS 设置）${codeTag}`;
+  }
+  if (/ECONNREFUSED/i.test(`${codeText} ${detailMsg}`)) {
+    return `连接被拒绝（请检查代理软件或防火墙规则）${codeTag}`;
+  }
+  if (/ECONNRESET|EPIPE|UND_ERR_SOCKET|socket hang up/i.test(`${codeText} ${detailMsg}`)) {
+    return `连接被重置或拦截（请检查加速器/代理节点）${codeTag}`;
+  }
+  if (/CERT_|UNABLE_TO_VERIFY|SELF_SIGNED|ERR_TLS|SSL|TrustFailure/i.test(`${codeText} ${detailMsg}`)) {
+    return `HTTPS 证书校验异常（可能被代理或安全软件拦截）${codeTag}`;
+  }
+  return `${detailMsg}${codeTag}`;
+}
 
 export function compareSemver(a: string, b: string): number {
   const pa = a.split('.').map((n) => Number(n) || 0);
@@ -48,9 +106,8 @@ export function assertTrustedReleaseUrl(rawUrl: string): URL {
     throw new InvalidOperationError('安全护栏：仅允许 HTTPS 协议的官方发布直链');
   }
   const normalized = parsed.toString();
-  const allowedPrefix = `${RELEASE_REPO_BASE}/`;
-  if (!normalized.startsWith(allowedPrefix)) {
-    throw new InvalidOperationError(`安全护栏：拒绝非官方发布仓下载地址（仅允许 ${allowedPrefix}...）`);
+  if (!TRUSTED_RELEASE_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
+    throw new InvalidOperationError(`安全护栏：拒绝非官方发布仓下载地址（仅允许 ${RELEASE_REPO_BASE}/ 或 ${GITHUB_RELEASE_REPO_BASE}/）`);
   }
   return parsed;
 }
@@ -114,7 +171,7 @@ export function assertTrustedExternalUrl(rawUrl: string): string {
   if (parsed.protocol !== 'https:') {
     throw new InvalidOperationError('仅允许打开 HTTPS 链接');
   }
-  const allowedHosts = new Set(['qm.qq.com', 'gitee.com']);
+  const allowedHosts = new Set(['qm.qq.com', 'gitee.com', 'github.com']);
   if (!allowedHosts.has(parsed.hostname.toLowerCase())) {
     throw new InvalidOperationError(`不支持打开未授权域名：${parsed.hostname}`);
   }
@@ -149,6 +206,129 @@ export async function openSteamGame(): Promise<void> {
   throw new InvalidOperationError('当前平台不支持自动唤起 Steam');
 }
 
+export interface NativeHttpResult {
+  status: number;
+  body: Buffer;
+}
+
+export type NativeFetchFallback = (url: string, timeoutMs: number, maxRedirects: number) => Promise<NativeHttpResult>;
+
+/**
+ * Windows 原生 .NET HttpClient 兜底：天然继承系统代理 / PAC / Windows 根证书库与 IPv4/IPv6 回落，
+ * 并保持与 assertSafeRedirectHopUrl 等价的逐跳 HTTPS 与内网 SSRF 拦截。
+ */
+export async function windowsNativeHttpGet(url: string, timeoutMs: number, maxRedirects = 5): Promise<NativeHttpResult> {
+  assertSafeRedirectHopUrl(url);
+  const tmpFile = path.join(os.tmpdir(), `if-net-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.bin`);
+  const psScript = `
+$ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 12288 } catch {}
+Add-Type -AssemblyName System.Net.Http
+
+function Assert-SafeHop([string]$u) {
+  $uri = [Uri]$u
+  if ($uri.Scheme -ne 'https') { throw 'SECURITY:REDIRECT_NON_HTTPS' }
+  if (-not [string]::IsNullOrEmpty($uri.UserInfo)) { throw 'SECURITY:REDIRECT_USERINFO' }
+  $h = $uri.DnsSafeHost.ToLowerInvariant().Trim('[', ']')
+  if ($h -eq 'localhost' -or $h.EndsWith('.localhost') -or $h.EndsWith('.local') -or $h -eq '::1' -or $h -eq '0.0.0.0' -or $h.StartsWith('fe80:') -or $h.StartsWith('fc') -or $h.StartsWith('fd')) {
+    throw "SECURITY:REDIRECT_PRIVATE:$h"
+  }
+  if ($h -match '^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$') {
+    $a = [int]$matches[1]; $b = [int]$matches[2]
+    if ($a -eq 10 -or $a -eq 127 -or $a -eq 0 -or ($a -eq 169 -and $b -eq 254) -or ($a -eq 172 -and $b -ge 16 -and $b -le 31) -or ($a -eq 192 -and $b -eq 168) -or ($a -eq 100 -and $b -ge 64 -and $b -le 127)) {
+      throw "SECURITY:REDIRECT_PRIVATE:$h"
+    }
+  }
+}
+
+$cur = $env:IF_FETCH_URL
+$outPath = $env:IF_FETCH_OUT
+$timeoutMs = [int]$env:IF_FETCH_TIMEOUT_MS
+$maxHops = [int]$env:IF_FETCH_MAX_HOPS
+$ua = $env:IF_FETCH_UA
+
+$handler = New-Object System.Net.Http.HttpClientHandler
+$handler.AllowAutoRedirect = $false
+$handler.UseProxy = $true
+$handler.Proxy = [System.Net.WebRequest]::GetSystemWebProxy()
+$handler.Proxy.Credentials = [System.Net.CredentialCache]::DefaultCredentials
+$client = New-Object System.Net.Http.HttpClient($handler)
+$client.Timeout = [TimeSpan]::FromMilliseconds($timeoutMs)
+$client.DefaultRequestHeaders.UserAgent.ParseAdd($ua)
+
+try {
+  for ($hop = 0; $hop -le $maxHops; $hop++) {
+    Assert-SafeHop $cur
+    $resp = $client.GetAsync($cur, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+    $code = [int]$resp.StatusCode
+    if ($code -ge 300 -and $code -lt 400) {
+      $loc = $resp.Headers.Location
+      if (-not $loc) { throw "REDIRECT_NO_LOCATION:$code" }
+      $nextUri = New-Object System.Uri(([Uri]$cur), $loc)
+      $cur = $nextUri.AbsoluteUri
+      $resp.Dispose()
+      continue
+    }
+    $bytes = $resp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+    [IO.File]::WriteAllBytes($outPath, $bytes)
+    $resp.Dispose()
+    Write-Output "STATUS=$code"
+    exit 0
+  }
+  throw "SECURITY:REDIRECT_TOO_MANY:$maxHops"
+} finally {
+  $client.Dispose()
+  $handler.Dispose()
+}
+`.trim();
+
+  const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+  try {
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+      {
+        timeout: timeoutMs + 5000,
+        windowsHide: true,
+        env: {
+          ...process.env,
+          IF_FETCH_URL: url,
+          IF_FETCH_OUT: tmpFile,
+          IF_FETCH_TIMEOUT_MS: String(timeoutMs),
+          IF_FETCH_MAX_HOPS: String(maxRedirects),
+          IF_FETCH_UA: `ItemForgeStudio/${LOCAL_APP_VERSION}`,
+        },
+      }
+    );
+    const match = /STATUS=(\d{3})/.exec(stdout || '');
+    if (!match) {
+      throw new Error('Windows 原生网络栈未返回有效 HTTP 状态码');
+    }
+    const status = Number(match[1]);
+    const body = await fs.readFile(tmpFile);
+    return { status, body };
+  } catch (err: unknown) {
+    const stderr = (err as { stderr?: string }).stderr || '';
+    const msg = `${(err as Error).message || ''} ${stderr}`;
+    if (msg.includes('SECURITY:REDIRECT_NON_HTTPS')) {
+      throw new InvalidOperationError('安全护栏：下载跳转目标非 HTTPS，已中止');
+    }
+    if (msg.includes('SECURITY:REDIRECT_USERINFO')) {
+      throw new InvalidOperationError('安全护栏：拒绝携带凭据的重定向地址');
+    }
+    if (msg.includes('SECURITY:REDIRECT_PRIVATE:')) {
+      throw new InvalidOperationError('安全护栏：拒绝重定向到内网或本机地址');
+    }
+    if (msg.includes('SECURITY:REDIRECT_TOO_MANY:')) {
+      throw new InvalidOperationError(`安全护栏：重定向次数过多（超过 ${maxRedirects} 跳），已中止`);
+    }
+    throw err;
+  } finally {
+    await fs.rm(tmpFile, { force: true }).catch(() => {});
+  }
+}
+
 export class RemoteUpdateService {
   readonly manifestUrl: string;
   readonly cacheRootDir: string;
@@ -157,11 +337,32 @@ export class RemoteUpdateService {
   private persistedLoaded = false;
   private activeExtractedDir: string | null = null;
   private readonly fetchImpl: typeof fetch;
+  private readonly nativeFallback: NativeFetchFallback | null;
+  private readonly enableGithubFallback: boolean;
 
-  constructor(options: { dataDir: string; manifestUrl?: string; fetchImpl?: typeof fetch }) {
+  constructor(options: {
+    dataDir: string;
+    manifestUrl?: string;
+    fetchImpl?: typeof fetch;
+    nativeFallback?: NativeFetchFallback | null;
+    enableGithubFallback?: boolean;
+  }) {
     this.manifestUrl = options.manifestUrl || process.env.ITEMFORGE_MANIFEST_URL || DEFAULT_MANIFEST_URL;
     this.cacheRootDir = path.join(path.resolve(options.dataDir), 'remote-updates');
     this.fetchImpl = options.fetchImpl ?? fetch;
+    // 测试注入了 mock fetch 时默认不触发真实 powershell 兜底，除非显式传入 nativeFallback
+    this.nativeFallback =
+      options.nativeFallback !== undefined
+        ? options.nativeFallback
+        : options.fetchImpl
+          ? null
+          : process.platform === 'win32'
+            ? windowsNativeHttpGet
+            : null;
+    this.enableGithubFallback =
+      options.enableGithubFallback !== undefined
+        ? options.enableGithubFallback
+        : this.manifestUrl === DEFAULT_MANIFEST_URL;
   }
 
   private get activeModMetaPath(): string {
@@ -214,17 +415,67 @@ export class RemoteUpdateService {
     };
   }
 
+  private async fetchManifestFromGithubFallback(): Promise<RemoteReleaseManifest | null> {
+    const res = await this.fetchBufferResilient(GITHUB_LATEST_RELEASE_API, 10000);
+    if (res.status < 200 || res.status >= 300) return null;
+    const rel = JSON.parse(res.body.toString('utf8')) as {
+      tag_name?: string;
+      published_at?: string;
+      body?: string;
+      assets?: Array<{ name?: string; browser_download_url?: string }>;
+    };
+    const verMatch = /^v?(\d+\.\d+\.\d+)$/.exec((rel.tag_name || '').trim());
+    if (!verMatch) return null;
+    const ver = verMatch[1];
+    const assets = Array.isArray(rel.assets) ? rel.assets : [];
+    const exeName = `ItemForgeStudio_${ver}_x64-setup.exe`;
+    const pkgName = `ItemForge-Payload_${ver}.ifpkg`;
+    const sumsAsset = assets.find((a) => a.name === 'SHA256SUMS.txt' && typeof a.browser_download_url === 'string');
+    const exeAsset = assets.find((a) => a.name === exeName && typeof a.browser_download_url === 'string');
+    const pkgAsset = assets.find((a) => a.name === pkgName && typeof a.browser_download_url === 'string');
+    if (!sumsAsset?.browser_download_url) return null;
+
+    const sumsRes = await this.fetchBufferResilient(sumsAsset.browser_download_url, 10000);
+    if (sumsRes.status < 200 || sumsRes.status >= 300) return null;
+    const sumsMap = new Map<string, string>();
+    for (const line of sumsRes.body.toString('utf8').split(/\r?\n/)) {
+      const m = /^([a-fA-F0-9]{64})\s+\*?(.+?)\s*$/.exec(line.trim());
+      if (m) sumsMap.set(m[2], m[1].toLowerCase());
+    }
+
+    const appSha = sumsMap.get(exeName) || '';
+    const pkgSha = sumsMap.get(pkgName) || '';
+    const changelogLines = (rel.body || '')
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^[-*•]\s*/, '').trim())
+      .filter((l) => l.length > 0 && !l.startsWith('#'))
+      .slice(0, 6);
+
+    const parsed = RemoteReleaseManifestSchema.safeParse({
+      appVersion: ver,
+      modVersion: ver,
+      releasedAt: (rel.published_at || '').slice(0, 10),
+      changelog: changelogLines.length > 0 ? changelogLines : [`ItemForge Studio v${ver}（来自 GitHub 备用发布源）`],
+      appDownloadUrl: exeAsset?.browser_download_url || '',
+      appSha256: appSha,
+      payloadDownloadUrl: pkgAsset?.browser_download_url || '',
+      payloadSha256: pkgSha,
+      forceUpdate: true,
+    });
+    return parsed.success ? parsed.data : null;
+  }
+
   async checkStatus(verifiedPasscodeHash: string): Promise<RemoteStatusResponse> {
     await this.loadPersistedModState();
     let remoteManifest: RemoteReleaseManifest | null = null;
     let remoteError: string | null = null;
 
     try {
-      const res = await this.fetchWithSafeRedirects(this.manifestUrl, 5000);
-      if (!res.ok) {
+      const res = await this.fetchBufferResilient(this.manifestUrl, 10000);
+      if (res.status < 200 || res.status >= 300) {
         remoteError = `远端清单暂不可用 (HTTP ${res.status})`;
       } else {
-        const json: unknown = await res.json();
+        const json: unknown = JSON.parse(res.body.toString('utf8'));
         const parsed = RemoteReleaseManifestSchema.safeParse(json);
         if (parsed.success) {
           remoteManifest = parsed.data;
@@ -234,7 +485,21 @@ export class RemoteUpdateService {
         }
       }
     } catch (err: unknown) {
-      remoteError = `离线或无法连接发布仓：${(err as Error).message}`;
+      remoteError = `离线或无法连接发布仓：${formatNetworkError(err)}`;
+    }
+
+    // 主源（Gitee）不可达时，自动静默尝试 GitHub 官方 Release 备用源（兼容海外节点或 Gitee 局域拦截）
+    if (!remoteManifest && this.enableGithubFallback) {
+      try {
+        const fallbackManifest = await this.fetchManifestFromGithubFallback();
+        if (fallbackManifest) {
+          remoteManifest = fallbackManifest;
+          this.cachedManifest = fallbackManifest;
+          remoteError = null;
+        }
+      } catch {
+        // 保留主源错误详情给用户排查
+      }
     }
 
     const community = this.getActiveCommunity(remoteManifest);
@@ -244,13 +509,13 @@ export class RemoteUpdateService {
     const hasAppUpdate = Boolean(
       remoteManifest &&
         compareSemver(remoteManifest.appVersion, LOCAL_APP_VERSION) > 0 &&
-        remoteManifest.appDownloadUrl.startsWith(`${RELEASE_REPO_BASE}/`) &&
+        isTrustedReleaseUrl(remoteManifest.appDownloadUrl) &&
         /^[a-fA-F0-9]{64}$/.test(remoteManifest.appSha256)
     );
     const hasModUpdate = Boolean(
       remoteManifest &&
         compareSemver(remoteManifest.modVersion, this.cachedModVersion) > 0 &&
-        remoteManifest.payloadDownloadUrl.startsWith(`${RELEASE_REPO_BASE}/`) &&
+        isTrustedReleaseUrl(remoteManifest.payloadDownloadUrl) &&
         /^[a-fA-F0-9]{64}$/.test(remoteManifest.payloadSha256)
     );
 
@@ -302,14 +567,71 @@ export class RemoteUpdateService {
     throw new InvalidOperationError(`安全护栏：重定向次数过多（超过 ${maxRedirects} 跳），已中止`);
   }
 
+  private async fetchBufferResilient(url: string, timeoutMs: number, maxRedirects = 5): Promise<NativeHttpResult> {
+    let lastErr: unknown = null;
+    try {
+      const res = await this.fetchWithSafeRedirects(url, timeoutMs, maxRedirects);
+      const body = Buffer.from(await res.arrayBuffer());
+      return { status: res.status, body };
+    } catch (err: unknown) {
+      if (err instanceof InvalidOperationError) throw err;
+      lastErr = err;
+    }
+
+    if (this.nativeFallback) {
+      try {
+        return await this.nativeFallback(url, timeoutMs, maxRedirects);
+      } catch (nativeErr: unknown) {
+        if (nativeErr instanceof InvalidOperationError) throw nativeErr;
+        // 原生栈也失败时，保留首次 Node fetch 错误（通常错误码更清晰）
+      }
+    }
+    throw lastErr;
+  }
+
+  private deriveMirrorReleaseUrl(primaryUrl: string): string | null {
+    const giteePrefix = `${RELEASE_REPO_BASE}/releases/download/`;
+    const githubPrefix = `${GITHUB_RELEASE_REPO_BASE}/releases/download/`;
+    if (primaryUrl.startsWith(giteePrefix)) {
+      return `${githubPrefix}${primaryUrl.slice(giteePrefix.length)}`;
+    }
+    if (primaryUrl.startsWith(githubPrefix)) {
+      return `${giteePrefix}${primaryUrl.slice(githubPrefix.length)}`;
+    }
+    return null;
+  }
+
   private async downloadVerifiedFile(url: string, expectedSha256: string, destPath: string): Promise<Buffer> {
     assertTrustedReleaseUrl(url);
     if (!/^[a-fA-F0-9]{64}$/.test(expectedSha256)) {
       throw new InvalidOperationError('缺少有效的 64 位 SHA-256 校验值，已拒绝下载执行');
     }
-    const res = await this.fetchWithSafeRedirects(url, 60000);
-    if (!res.ok) throw new InvalidOperationError(`远端下载失败 (HTTP ${res.status})`);
-    const buf = Buffer.from(await res.arrayBuffer());
+
+    let res: NativeHttpResult;
+    try {
+      res = await this.fetchBufferResilient(url, 60000);
+      if (res.status < 200 || res.status >= 300) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+    } catch (primaryErr: unknown) {
+      if (primaryErr instanceof InvalidOperationError) throw primaryErr;
+      const mirrorUrl = this.enableGithubFallback ? this.deriveMirrorReleaseUrl(url) : null;
+      if (!mirrorUrl) {
+        throw new InvalidOperationError(`远端下载失败：${formatNetworkError(primaryErr)}`);
+      }
+      assertTrustedReleaseUrl(mirrorUrl);
+      try {
+        res = await this.fetchBufferResilient(mirrorUrl, 60000);
+        if (res.status < 200 || res.status >= 300) {
+          throw new InvalidOperationError(`远端下载失败 (主源: ${formatNetworkError(primaryErr)}；备用源 HTTP ${res.status})`);
+        }
+      } catch (mirrorErr: unknown) {
+        if (mirrorErr instanceof InvalidOperationError) throw mirrorErr;
+        throw new InvalidOperationError(`远端下载失败：${formatNetworkError(primaryErr)}`);
+      }
+    }
+
+    const buf = res.body;
     const actualHash = sha256(buf);
     if (actualHash.toLowerCase() !== expectedSha256.toLowerCase()) {
       throw new InvalidOperationError(`SHA-256 校验失败（期望 ${expectedSha256.slice(0, 12)}…，实际 ${actualHash.slice(0, 12)}…），已拒绝应用`);

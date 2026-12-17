@@ -203,30 +203,31 @@ async function detectDllVersionHint(dllPath: string): Promise<string> {
     }
     const dynamicV5 = ascii.match(/5\.\d+\.\d+/);
     if (dynamicV5 && dynamicV5[0] !== '5.0.0') {
-      return `v${dynamicV5[0]}（旧版，建议一键升级 v1.2.7）`;
+      return `v${dynamicV5[0]}（旧版，建议一键升级 v1.2.8）`;
     }
-    if (ascii.includes('5.0.0')) return 'v5.0.0（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('4.5.0')) return 'v4.5.0（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('4.4.0')) return 'v4.4.0（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('4.3.0')) return 'v4.3.0（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('4.2.0')) return 'v4.2.0（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('4.1.0')) return 'v4.1.0（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('4.0.0')) return 'v4.0.0（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('3.4.0')) return 'v3.4.0（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('3.3.0')) return 'v3.3.0（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('3.2.0')) return 'v3.2.0（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('3.1.0')) return 'v3.1.0（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('3.0.0')) return 'v3.0.0（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('2.0.0')) return 'v2.0.0（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('1.2.7')) return 'v1.2.7（修复联机单端卡死与F9岔路卡住 + 全道具与原版引擎联动全面加固）';
-    if (ascii.includes('1.2.6')) return 'v1.2.6（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('1.2.5')) return 'v1.2.5（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('1.2.4')) return 'v1.2.4（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('1.2.3')) return 'v1.2.3（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('1.2.2')) return 'v1.2.2（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('1.2.1')) return 'v1.2.1（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('1.2.0')) return 'v1.2.0（旧版，建议一键升级 v1.2.7）';
-    if (ascii.includes('1.1.0')) return 'v1.1.0（旧版，建议一键升级 v1.2.7）';
+    if (ascii.includes('5.0.0')) return 'v5.0.0（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('4.5.0')) return 'v4.5.0（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('4.4.0')) return 'v4.4.0（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('4.3.0')) return 'v4.3.0（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('4.2.0')) return 'v4.2.0（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('4.1.0')) return 'v4.1.0（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('4.0.0')) return 'v4.0.0（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('3.4.0')) return 'v3.4.0（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('3.3.0')) return 'v3.3.0（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('3.2.0')) return 'v3.2.0（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('3.1.0')) return 'v3.1.0（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('3.0.0')) return 'v3.0.0（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('2.0.0')) return 'v2.0.0（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('1.2.8')) return 'v1.2.8（更新网络全面兼容代理/系统证书与GitHub备用源 + 全量联机加固）';
+    if (ascii.includes('1.2.7')) return 'v1.2.7（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('1.2.6')) return 'v1.2.6（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('1.2.5')) return 'v1.2.5（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('1.2.4')) return 'v1.2.4（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('1.2.3')) return 'v1.2.3（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('1.2.2')) return 'v1.2.2（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('1.2.1')) return 'v1.2.1（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('1.2.0')) return 'v1.2.0（旧版，建议一键升级 v1.2.8）';
+    if (ascii.includes('1.1.0')) return 'v1.1.0（旧版，建议一键升级 v1.2.8）';
     return '已安装（未知版本）';
   } catch {
     return '未安装';

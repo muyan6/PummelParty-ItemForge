@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -233,6 +234,9 @@ namespace ItemForgeStudioHost
             psi.EnvironmentVariables["ITEMFORGE_PARENT_PID"] = Process.GetCurrentProcess().Id.ToString();
             psi.EnvironmentVariables["ITEMFORGE_SESSION_TOKEN"] = GenerateSessionToken();
             psi.EnvironmentVariables["PORT"] = "0";
+            // 允许 Node.js 24 fetch 尊重环境变量代理，并将 Windows 系统代理透传给后端（强制本机回环直连）
+            psi.EnvironmentVariables["NODE_USE_ENV_PROXY"] = "1";
+            ConfigureSystemProxyEnv(psi);
 
             try
             {
@@ -281,6 +285,46 @@ namespace ItemForgeStudioHost
             return true;
         }
 
+        private static void ConfigureSystemProxyEnv(ProcessStartInfo psi)
+        {
+            try
+            {
+                string existingNoProxy = psi.EnvironmentVariables["NO_PROXY"] ?? "";
+                if (existingNoProxy.IndexOf("127.0.0.1", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    psi.EnvironmentVariables["NO_PROXY"] = string.IsNullOrWhiteSpace(existingNoProxy)
+                        ? "127.0.0.1,localhost,::1"
+                        : existingNoProxy + ",127.0.0.1,localhost,::1";
+                }
+                if (!string.IsNullOrWhiteSpace(psi.EnvironmentVariables["HTTPS_PROXY"]) ||
+                    !string.IsNullOrWhiteSpace(psi.EnvironmentVariables["https_proxy"]))
+                {
+                    return;
+                }
+                var sysProxy = WebRequest.GetSystemWebProxy();
+                if (sysProxy == null) return;
+                var probeUri = new Uri("https://gitee.com/huasjj/pummel-toybox-release/raw/master/latest.json");
+                if (sysProxy.IsBypassed(probeUri)) return;
+                var proxyUri = sysProxy.GetProxy(probeUri);
+                if (proxyUri != null && proxyUri != probeUri &&
+                    (string.Equals(proxyUri.Scheme, "http", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(proxyUri.Scheme, "https", StringComparison.OrdinalIgnoreCase)))
+                {
+                    string proxyStr = proxyUri.GetLeftPart(UriPartial.Authority);
+                    psi.EnvironmentVariables["HTTPS_PROXY"] = proxyStr;
+                    if (string.IsNullOrWhiteSpace(psi.EnvironmentVariables["HTTP_PROXY"]) &&
+                        string.IsNullOrWhiteSpace(psi.EnvironmentVariables["http_proxy"]))
+                    {
+                        psi.EnvironmentVariables["HTTP_PROXY"] = proxyStr;
+                    }
+                }
+            }
+            catch
+            {
+                // 系统代理读取异常不影响后端启动（后端另有 Windows 原生栈兜底）
+            }
+        }
+
         private static string GenerateSessionToken()
         {
             byte[] bytes = new byte[32];
@@ -327,7 +371,7 @@ namespace ItemForgeStudioHost
             _url = url;
             _onShutdown = onShutdown;
 
-            Text = "ItemForge Studio v1.2.7 · 揍击派对道具工坊";
+            Text = "ItemForge Studio v1.2.8 · 揍击派对道具工坊";
             StartPosition = FormStartPosition.CenterScreen;
             Size = new Size(1360, 860);
             MinimumSize = new Size(960, 640);
