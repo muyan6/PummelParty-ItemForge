@@ -14,7 +14,7 @@ const payloadSrcDir = path.join(repoRoot, 'ItemForge-Pack', 'payload');
 const shellDir = path.join(managerRoot, 'desktop-shell');
 const webview2Dir = path.join(shellDir, 'webview2');
 const buildTmpDir = path.join(managerRoot, 'build-release');
-const version = '1.2.8';
+const version = '1.2.9';
 const releaseRepoBase = 'https://gitee.com/huasjj/pummel-toybox-release';
 const releaseRoot = path.join(repoRoot, 'release');
 const outDir = path.join(releaseRoot, `ItemForgeStudio-v${version}-win64`);
@@ -493,7 +493,7 @@ async function main() {
   }
   console.log('[gate] Staged installation directory verified: strictly 6 files, 0 plaintext web/icon/json assets.');
 
-  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.2.8_x64-setup.exe)
+  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.2.9_x64-setup.exe)
   const makensis = await resolveMakensis();
   const nsiScript = path.join(shellDir, 'installer.nsi');
   run(
@@ -520,10 +520,10 @@ async function main() {
     modVersion: version,
     releasedAt: new Date().toISOString().slice(0, 10),
     changelog: [
-      '彻底解决部分玩家点检查更新报「离线或无法连接发布仓: fetch failed」：桌面壳启动后端时自动继承 Windows 系统代理并开启 NODE_USE_ENV_PROXY，后端直连失败自动降级 Windows 原生 .NET HttpClient（原生支持系统代理/PAC 与系统根证书库）',
-      '新增 GitHub 官方 Release 备用源与镜像下载回退：Gitee 不可达或海外网络波动时自动切换官方 GitHub 源并做同等 64 位 SHA-256 强校验',
-      '错误诊断全面细化与前端防刷屏：自动展开 fetch failed 底层错误码为可读中文提示（连接超时/DNS/代理拒绝/证书异常），连点检查更新时同文案 Toast 自动合并去重',
-      '包含 v1.2.7 全部联机单端卡死、Ctrl+Shift+F9 岔路修复与 20+ 项全道具/原版引擎联动加固',
+      '彻底根治联机使用自定义道具后卡在「收起道具栏」无法掷骰：修复全 4 条回合恢复协程误判原生 IsRollingDice 导致放弃归还控制的核心 Bug，并补全开/关背包 UI 对称性、拒单收起与 CompletedInteraction 恢复白名单',
+      '修复 2 个因参数名与原生签名不匹配而未生效的 Harmony 补丁（HitDice(rolled_number) 与 ChooseDirection(direction)），同步解决精确骰/定步/双倍步数与岔路选择拦截失效问题',
+      '全量审阅 70 种效果底座与原生游戏引擎联动并修复 10+ 项隐患：修复 hp_swap 撞破仙人掌/礼盒护盾、多段连招与顺风车跨回合/切小游戏残留、倒走重复进出格、2 秒池检查破坏禁用项、背包 UI 异步空窗与安全越界防护，统一幽灵/仙人掌/反弹镜/转盘/钥匙雨/劫富济贫联动优先级',
+      '新增构建期 IL & Harmony 自动化契约校验门禁（Verify-ItemForgeContracts.ps1），强制核验全 30 个 Harmony 补丁签名与反射成员，防止隐蔽回归',
     ],
     appDownloadUrl: `${releaseRepoBase}/releases/download/v${version}/ItemForgeStudio_${version}_x64-setup.exe`,
     appSha256: setupHash,

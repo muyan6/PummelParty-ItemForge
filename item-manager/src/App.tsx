@@ -472,7 +472,7 @@ export function App() {
   const handleInstallFull = async () => {
     if (busy) return;
     const isInstalled = Boolean(gameStatus?.bepInExInstalled);
-    const verLabel = remoteStatus?.localModVersion || '1.2.8';
+    const verLabel = remoteStatus?.localModVersion || '1.2.9';
     const msg = isInstalled
       ? `将重新部署完整 BepInEx + ItemForge v${verLabel} 并自动同步当前全部道具与设置。安装前请确保已退出游戏。继续？`
       : `将向游戏目录一步到位安装完整 BepInEx + ItemForge v${verLabel} 并自动同步当前道具与设置，装完直接就能开玩！请确保已退出游戏。继续？`;
@@ -700,7 +700,7 @@ export function App() {
               <div className="flex items-center gap-2">
                 <span className="text-lg font-black tracking-tight text-[#181512]">揍击整蛊工坊</span>
                 <span className="font-mono-num rounded-md border-2 border-[#181512] bg-[#FFE27A] px-1.5 py-0.5 text-[10px] font-black text-[#181512]">
-                  v{remoteStatus?.localModVersion || remoteStatus?.localAppVersion || '1.2.8'}
+                  v{remoteStatus?.localModVersion || remoteStatus?.localAppVersion || '1.2.9'}
                 </span>
               </div>
               <p className="text-[11px] font-bold text-[#6E6459]">PUMMEL TOYBOX · 70 效果底座 & 复合积木工坊</p>
@@ -1661,7 +1661,7 @@ export function App() {
         <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6 text-xs">
           <div className="flex flex-wrap items-center gap-2 font-bold text-[#453E38]">
             <span className="rounded border border-[#181512] bg-[#FFE27A] px-1.5 py-0.5 text-[11px] font-black text-[#181512]">
-              ItemForge Studio v{remoteStatus?.localAppVersion || '1.2.8'} · Mod v{remoteStatus?.localModVersion || '1.2.8'}
+              ItemForge Studio v{remoteStatus?.localAppVersion || '1.2.9'} · Mod v{remoteStatus?.localModVersion || '1.2.9'}
             </span>
             <span>作者：{config?.author || '春风肩上停'}</span>
             <span className="text-[#8C8275]">·</span>

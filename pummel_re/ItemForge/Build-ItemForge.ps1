@@ -200,6 +200,8 @@ if ($NoObfuscate) {
     $pdbOut = [IO.Path]::ChangeExtension($outDll, '.pdb')
     & $csc /nologo /utf8output /codepage:65001 /target:library /debug:full /optimize- /define:DEBUG /nowarn:0169,0649,0414,1701 "/resource:$vaultBin,if_vault.bin" "/out:$outDll" $refs $sources
     if ($LASTEXITCODE -ne 0) { throw "csc.exe (debug) failed with exit code $LASTEXITCODE" }
+    & (Join-Path $scriptDir 'Verify-ItemForgeContracts.ps1') -ModDllPath $outDll -ManagedDir $ManagedDir -CecilDllPath $cecilDll -SourceDir $scriptDir
+    if ($LASTEXITCODE -ne 0) { throw "Verify-ItemForgeContracts failed on debug DLL ($LASTEXITCODE)" }
     Remove-Item -Recurse -Force $workDir -ErrorAction SilentlyContinue
     $fi = Get-Item $outDll
     $hash = (Get-FileHash $outDll -Algorithm SHA256).Hash.ToLower()
@@ -233,6 +235,10 @@ if ($NoObfuscate) {
         }
     }
     Write-Host '[HardeningGate] Verified: 0 plaintext QQ/internal-symbols/PNG headers in obfuscated ItemForge.dll!'
+
+    # 7. Automated IL & Harmony Contract Verification Gate on final obfuscated DLL against Assembly-CSharp.dll
+    & (Join-Path $scriptDir 'Verify-ItemForgeContracts.ps1') -ModDllPath $outDll -ManagedDir $ManagedDir -CecilDllPath $cecilDll -SourceDir $scriptDir
+    if ($LASTEXITCODE -ne 0) { throw "Verify-ItemForgeContracts failed on release DLL ($LASTEXITCODE)" }
 
     Copy-Item -Force $outDll $payloadDll
     Remove-Item -Recurse -Force $workDir -ErrorAction SilentlyContinue

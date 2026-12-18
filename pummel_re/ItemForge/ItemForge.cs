@@ -10,8 +10,8 @@ using Newtonsoft.Json;
 using TMPro;
 using UnityEngine;
 
-[assembly: System.Reflection.AssemblyVersion("1.2.8.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("ItemForge v1.2.8")]
+[assembly: System.Reflection.AssemblyVersion("1.2.9.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("ItemForge v1.2.9")]
 
 namespace ItemForge
 {
@@ -126,7 +126,7 @@ namespace ItemForge
     internal static class ForgeNetSync
     {
         internal const ushort MAGIC_EVENT_TYPE = 0xF09E;
-        internal const int PROTOCOL_VERSION = 10208; // v1.2.8
+        internal const int PROTOCOL_VERSION = 10209; // v1.2.9
         private const byte MSG_CLIENT_CAST_REQ = 1;
         private const byte MSG_HOST_EXEC_SYNC = 2;
         private const byte MSG_EXACT_DICE_REQ = 3;
@@ -334,6 +334,10 @@ namespace ItemForge
         {
             if (board == null || !ZP.Net.NetSystem.IsServer) return;
             SendPayload(board, Pack(MSG_CAST_REJECT, casterGid, 0, -1, reqId, 0));
+            // 同步全房退出 InventoryOpen(15)，避免房主与其他旁观客机滞留在开包状态
+            var caster = TurnStatusManager.FindByGlobalId(casterGid);
+            if (caster != null && board.CurPlayer == caster && caster.PlayerState == BoardPlayerState.InventoryOpen)
+                board.QueueAction(new ActionSimple(SimpleBoardAction.CloseInventory));
         }
 
         internal static void RequestHostUnstuck(GameBoardController board, BoardPlayer localPlayer)
@@ -560,7 +564,7 @@ namespace ItemForge
                         return true;
                     }
 
-                    var det = GameManager.GetItemFromItemIndex(itemIndex);
+                    var det = ItemForgePlugin.SafeGetItemDetails(itemIndex);
                     var def = det != null ? Forge.CachedDefs.FirstOrDefault(d => d != null && d.id == det.itemID) : null;
                     if (def == null)
                     {
@@ -578,6 +582,7 @@ namespace ItemForge
                     if (ZP.Net.NetSystem.IsServer || caster == null) return true;
                     ForgeAimSession.CancelClientCastFallback();
                     BoardNavigationHelper.SetCastingLock(caster, false);
+                    ForgeAimSession.HideInventoryUIOnly();
                     if (caster.GamePlayer != null && caster.GamePlayer.IsLocalPlayer &&
                         caster.LocalHealth > 0 && caster.PlayerState != BoardPlayerState.Dead && caster.PlayerState != BoardPlayerState.Dying)
                     {
@@ -620,7 +625,7 @@ namespace ItemForge
                         BoardNavigationHelper.SetCastingLock(caster, false);
                         return true;
                     }
-                    var det = GameManager.GetItemFromItemIndex(itemIndex);
+                    var det = ItemForgePlugin.SafeGetItemDetails(itemIndex);
                     var def = det != null ? Forge.CachedDefs.FirstOrDefault(d => d != null && d.id == det.itemID) : null;
                     if (def != null)
                         ForgeAimSession.ExecuteAuthoritativeCast(caster, def, itemIndex, target, seedOrVal, false);
@@ -1152,11 +1157,34 @@ namespace ItemForge
         internal static int TurnActionEpoch;
         // 跨场景/切小游戏/退房全局代次，防 DontDestroyOnLoad 上残留的旧协程 finally 污染新局计数
         internal static int SessionGeneration;
+        // 记录当前回合代次内是否已经执行过原生 HitDice（原生 BoardPlayer.IsRollingDice 在回合开始即置 true、拍骰后才置 false，不可反向当作“已拍骰”）
+        private static int _hitDiceEpoch = -1;
         private static readonly HashSet<short> ReverseWalkingPlayers = new HashSet<short>();
         private static readonly HashSet<short> CustomFlightPlayers = new HashSet<short>();
         private static readonly HashSet<short> CastingLockPlayers = new HashSet<short>();
 
         internal static void BumpEpoch() { TurnActionEpoch++; }
+        internal static void MarkHitDiceInCurrentEpoch() { _hitDiceEpoch = TurnActionEpoch; }
+        internal static bool HasHitDiceInEpoch(int epoch) { return _hitDiceEpoch >= 0 && _hitDiceEpoch == epoch; }
+
+        /// <summary>
+        /// 统一判定当前玩家是否仍处于“摇骰前可恢复 GetTurnInput”的安全状态：
+        /// 1. 使用 HasHitDiceInEpoch(epoch) + MoveStepsRemaining <= 0 + 状态白名单，绝不误用 !IsRollingDice（原生回合开始到拍骰前 IsRollingDice 恒为 true）；
+        /// 2. 白名单包含 CompletedInteraction(11)，兼容瞬移/换位/直达宝箱触发交互结束后的回合控制权恢复。
+        /// </summary>
+        internal static bool CanRestoreTurnInput(BoardPlayer owner, GameBoardController board, int epoch, bool allowCompletedInteraction)
+        {
+            if (owner == null || board == null || board.CurPlayer != owner) return false;
+            if (owner.LocalHealth <= 0 || owner.PlayerState == BoardPlayerState.Dead || owner.PlayerState == BoardPlayerState.Dying) return false;
+            if (HasHitDiceInEpoch(epoch) || TurnStatusManager.IsCurrentTurnSkipped(epoch)) return false;
+            if (owner.MoveStepsRemaining > 0 || owner.IsInInteractionSession || board.CurActionType != BoardActionType.NoAction) return false;
+            var st = owner.PlayerState;
+            return st == BoardPlayerState.Idle ||
+                   st == BoardPlayerState.GetTurnInput ||
+                   st == BoardPlayerState.InventoryOpen ||
+                   st == BoardPlayerState.ItemEquipped ||
+                   (allowCompletedInteraction && st == BoardPlayerState.CompletedInteraction);
+        }
 
         internal static int BeginAsyncEffect() { ActiveAsyncEffects++; return SessionGeneration; }
         internal static void EndAsyncEffect() { ActiveAsyncEffects = Mathf.Max(0, ActiveAsyncEffects - 1); }
@@ -1214,6 +1242,7 @@ namespace ItemForge
             ActiveAsyncEffects = 0;
             IsForgeInteractionActive = false;
             TurnActionEpoch++;
+            _hitDiceEpoch = -1;
             ReverseWalkingPlayers.Clear();
             CustomFlightPlayers.Clear();
             CastingLockPlayers.Clear();
@@ -1992,7 +2021,7 @@ namespace ItemForge
             // 挂载 3D 手持模型
             try
             {
-                var det = GameManager.GetItemFromItemIndex(slotIndex);
+                var det = ItemForgePlugin.SafeGetItemDetails(slotIndex);
                 if (det != null && det.heldPrefab != null)
                 {
                     _heldVisual = UnityEngine.Object.Instantiate(det.heldPrefab, owner.transform);
@@ -2244,6 +2273,8 @@ namespace ItemForge
         internal static void ExecuteAuthoritativeCast(BoardPlayer owner, ForgeDef def, int slotIdx, BoardPlayer explicitTarget, int seed, bool consumeInventory)
         {
             if (owner == null || def == null) return;
+            // 对齐原生 Item.Setup()：联机开包会在全房所有客户端打开 InventoryUI，施法入口立即全房隐藏背包面板，避免旁观视角被背包遮挡演出
+            HideInventoryUIOnly();
             // 原版 BoardPlayer.EquipItem 规则对齐：使用任何道具都会先震掉自身穿戴的战术仙人掌，防止龟缩仙人掌无限放自定义攻击道具
             if (owner.CactusScript != null)
             {
@@ -2325,14 +2356,7 @@ namespace ItemForge
                         if (ZP.Net.NetSystem.IsServer)
                             ItemForgePlugin.RunFX(CoRecoverDeadTurnOwner(owner, epoch));
                     }
-                    else if ((owner.PlayerState == BoardPlayerState.Idle ||
-                              owner.PlayerState == BoardPlayerState.GetTurnInput ||
-                              owner.PlayerState == BoardPlayerState.InventoryOpen) &&
-                             !owner.IsRollingDice &&
-                             owner.MoveStepsRemaining <= 0 &&
-                             !owner.IsInInteractionSession &&
-                             board.CurActionType == BoardActionType.NoAction &&
-                             !TurnStatusManager.IsCurrentTurnSkipped(epoch))
+                    else if (BoardNavigationHelper.CanRestoreTurnInput(owner, board, epoch, true))
                     {
                         BoardNavigationHelper.SyncPlayerSlotAndDice(owner);
                         RestoreTurnControlFull(owner);
@@ -2381,6 +2405,16 @@ namespace ItemForge
             }
         }
 
+        internal static void HideInventoryUIOnly()
+        {
+            try
+            {
+                var ui = GameManager.UIController;
+                if (ui != null && ui.InventoryUI != null) ui.InventoryUI.Hide();
+            }
+            catch { }
+        }
+
         internal static void RestoreTurnStateOnly(BoardPlayer owner)
         {
             if (owner == null) return;
@@ -2392,8 +2426,19 @@ namespace ItemForge
                 if (ui != null)
                 {
                     if (ui.InventoryUI != null) ui.InventoryUI.Hide();
-                    ui.SetBoardInputHelpType((BoardInputType)1);
+                    // 对齐原生 DoActionSimple(CloseInventory) / Item.Unequip / BoardPlayer.StartTurn：
+                    // 仅对本地人类操控者刷新底部按键条，并准确区分 PlayerTurnUsedItem / PlayerTurnDisabledItem / PlayerTurn
+                    if (owner.GamePlayer != null && owner.GamePlayer.IsLocalPlayer && !owner.GamePlayer.IsAI)
+                    {
+                        BoardInputType helpType = owner.HasUsedItem
+                            ? BoardInputType.PlayerTurnUsedItem
+                            : ((owner.ItemsDisabled || owner.TwitchMapEvent)
+                                ? BoardInputType.PlayerTurnDisabledItem
+                                : BoardInputType.PlayerTurn);
+                        ui.SetBoardInputHelpType(helpType);
+                    }
                 }
+                GameManager.ShowModifierUI();
             }
             catch { }
         }
@@ -2451,7 +2496,7 @@ namespace ItemForge
     }
 
     // ============================ 插件入口 ============================
-    [BepInPlugin("yg.pummel.itemforge", "Pummel Party Item Forge", "1.2.8")]
+    [BepInPlugin("yg.pummel.itemforge", "Pummel Party Item Forge", "1.2.9")]
     public class ItemForgePlugin : BaseUnityPlugin
     {
         internal static ItemForgePlugin Instance;
@@ -2550,6 +2595,15 @@ namespace ItemForge
             if (p != null && F_HasUsedItem != null) F_HasUsedItem.SetValue(p, val);
         }
 
+        /// <summary>安全索引查询启用道具：原版 GameManager.GetItemFromItemIndex 不做越界检查，此处统一防 IndexOutOfRangeException</summary>
+        internal static ItemDetails SafeGetItemDetails(int itemIndex)
+        {
+            var il = GameManager.ItemList;
+            if (il == null || il.enabledItems == null || itemIndex < 0 || itemIndex >= il.enabledItems.Length)
+                return null;
+            return il.enabledItems[itemIndex];
+        }
+
         private void Awake()
         {
             Instance = this;
@@ -2613,7 +2667,7 @@ namespace ItemForge
                     Log.LogError("[ItemForge] Harmony 挂钩失败 " + patchTypes[i].Name + ": " + pe);
                 }
             }
-            Log.LogInfo("[ItemForge] v1.2.8 就绪（Harmony " + patchedOk + "/" + patchTypes.Length + " | 70种效果底座 + 复合积木 + 48件道具 + 大富翁买地/流动黑市）");
+            Log.LogInfo("[ItemForge] v1.2.9 就绪（Harmony " + patchedOk + "/" + patchTypes.Length + " | 70种效果底座 + 复合积木 + 48件道具 + 大富翁买地/流动黑市）");
         }
 
         internal static void RunFX(IEnumerator routine)
@@ -2636,7 +2690,7 @@ namespace ItemForge
         {
             if (!Cfg.banner) return;
             Log.LogInfo("==================================================");
-            Log.LogInfo("  Pummel Party Item Forge v1.2.8   by " + Cfg.author);
+            Log.LogInfo("  Pummel Party Item Forge v1.2.9   by " + Cfg.author);
             Log.LogInfo("  70种效果底座 + 复合积木连招 + 48件内置道具 + 可选扩展玩法");
             if (!string.IsNullOrEmpty(Cfg.communityText))
                 Log.LogInfo("  " + Cfg.communityText);
@@ -2731,11 +2785,20 @@ namespace ItemForge
             {
                 if (Forge.InjectedIds.Count == 0) return;
                 var il = GameManager.ItemList;
-                if (il == null || !il.IsSetup || il.enabledItems == null) return;
+                if (il == null || !il.IsSetup || il.items == null || il.enabledItems == null) return;
 
                 bool missing = false;
                 foreach (var id in Forge.InjectedIds)
                 {
+                    // 房主在内存态禁用的道具允许不在 enabledItems 中，绝不每 2 秒反复重跑 ItemList.Setup() 破坏槽位索引
+                    if (Forge.IsRuntimeDisabledByHost(id)) continue;
+                    ItemDetails det = null;
+                    for (int i = 0; i < il.items.Length; i++)
+                    {
+                        if (il.items[i] != null && il.items[i].itemID == id) { det = il.items[i]; break; }
+                    }
+                    if (det == null) { missing = true; break; }
+                    if (!det.GetIsActive()) continue;
                     bool found = false;
                     foreach (var e in il.enabledItems)
                         if (e != null && e.itemID == id) { found = true; break; }
@@ -2746,6 +2809,7 @@ namespace ItemForge
                 Forge.Inject(il);
                 Forge.EnsureRulesetKnowsItems();
                 il.Setup();
+                Forge.RebuildInventoryUI();
             }
             catch (Exception e) { Log.LogError("[ItemForge] update tick: " + e); }
         }
@@ -2768,14 +2832,14 @@ namespace ItemForge
                 if (Time.unscaledTime - _boardActiveSince < 5f || Mathf.Abs(_gameSpeed - 1f) > 0.01f)
                 {
                     string hud = CanOpenSandbox(board)
-                        ? ("ItemForge v1.2.8 · [F8] 单机沙盒 (倍速:" + _gameSpeed + "x)")
-                        : "ItemForge v1.2.8 已就绪 · 脱困 [Ctrl+Shift+F9]";
+                        ? ("ItemForge v1.2.9 · [F8] 单机沙盒 (倍速:" + _gameSpeed + "x)")
+                        : "ItemForge v1.2.9 已就绪 · 脱困 [Ctrl+Shift+F9]";
                     GUI.Box(new Rect(Screen.width * 0.5f - 175f, 8f, 350f, 24f), hud);
                 }
                 return;
             }
 
-            _winRect = GUI.Window(902026, _winRect, DrawSandboxWindow, "ItemForge v1.2.8 单机测试沙盒 [F8 隐藏]");
+            _winRect = GUI.Window(902026, _winRect, DrawSandboxWindow, "ItemForge v1.2.9 单机测试沙盒 [F8 隐藏]");
         }
 
         private void DrawSandboxWindow(int winId)
@@ -3812,6 +3876,7 @@ namespace ItemForge
         internal static void Detonate(BoardPlayer cur, int itemIndex, TrojanEntry trojan, bool consumeInventory, bool restoreTurnControl)
         {
             if (cur == null || trojan == null) return;
+            ForgeAimSession.HideInventoryUIOnly();
             if (consumeInventory && cur.inventory != null && itemIndex >= 0 && itemIndex < cur.inventory.Length && cur.inventory[itemIndex] > 0)
                 cur.EditInventory(itemIndex, (byte)(cur.inventory[itemIndex] - 1), true);
             ItemForgePlugin.SetHasUsedItem(cur, true);
@@ -5880,7 +5945,7 @@ namespace ItemForge
                     }
                 }
 
-                var det = GameManager.GetItemFromItemIndex(itemIndex);
+                var det = ItemForgePlugin.SafeGetItemDetails(itemIndex);
                 if (det == null || !Forge.InjectedIds.Contains(det.itemID)) return true;
 
                 if (cur == null) return false;
@@ -5902,10 +5967,12 @@ namespace ItemForge
                         F_AIItemToUse.SetValue(__instance, -1);
                     if (cur.PlayerState == BoardPlayerState.InventoryOpen)
                     {
-                        if (ZP.Net.NetSystem.IsConnected && __instance != null && cur.GamePlayer != null && cur.GamePlayer.IsLocalPlayer)
+                        bool canQueueClose = ZP.Net.NetSystem.IsConnected && __instance != null && cur.GamePlayer != null &&
+                            (cur.GamePlayer.IsLocalPlayer || (cur.GamePlayer.IsAI && ZP.Net.NetSystem.IsServer));
+                        if (canQueueClose)
                             __instance.QueueAction(new ActionSimple(SimpleBoardAction.CloseInventory));
                         else
-                            cur.SetState(BoardPlayerState.GetTurnInput, false);
+                            ForgeAimSession.RestoreTurnStateOnly(cur);
                     }
                     return false;
                 }
@@ -5935,6 +6002,7 @@ namespace ItemForge
                     int seed = ForgeRand.NextSeed();
                     bool aiShouldConsume = ItemForgePlugin.ShouldConsumeCustomItem();
                     ForgeNetSync.BroadcastHostExecution(cur, itemIndex, aiTarget, seed, false, aiShouldConsume);
+                    ForgeAimSession.HideInventoryUIOnly();
                     // 原版 BoardPlayer.EquipItem 规则对齐：AI 使用自定义道具时同样先震掉自身穿戴的战术仙人掌
                     if (cur.CactusScript != null)
                     {
@@ -5993,14 +6061,7 @@ namespace ItemForge
                         if (ZP.Net.NetSystem.IsServer)
                             ItemForgePlugin.RunFX(ForgeAimSession.CoRecoverDeadTurnOwner(ai, epoch));
                     }
-                    else if ((ai.PlayerState == BoardPlayerState.Idle ||
-                              ai.PlayerState == BoardPlayerState.GetTurnInput ||
-                              ai.PlayerState == BoardPlayerState.InventoryOpen) &&
-                             !ai.IsRollingDice &&
-                             ai.MoveStepsRemaining <= 0 &&
-                             !ai.IsInInteractionSession &&
-                             board.CurActionType == BoardActionType.NoAction &&
-                             !TurnStatusManager.IsCurrentTurnSkipped(epoch))
+                    else if (BoardNavigationHelper.CanRestoreTurnInput(ai, board, epoch, true))
                     {
                         ForgeAimSession.RestoreTurnStateOnly(ai);
                         // 原生 BoardPlayer.SetState(GetTurnInput) 会硬重置 AIDelayTimer 为 0.5~1.5s，这里收紧到 0.15~0.30s 让 AI 用完道具利落掷骰
@@ -6545,7 +6606,7 @@ namespace ItemForge
         private static readonly System.Reflection.FieldInfo F_CurrentAction = AccessTools.Field(typeof(GameBoardController), "currentAction");
         private static readonly System.Reflection.FieldInfo F_HitDiceRollNumber = AccessTools.Field(typeof(ActionHitDice), "roll_number");
 
-        private static void Prefix(BoardPlayer __instance, ref int roll)
+        private static void Prefix(BoardPlayer __instance, ref int rolled_number)
         {
             try
             {
@@ -6555,6 +6616,7 @@ namespace ItemForge
                 if (__instance.LocalHealth <= 0 || __instance.PlayerState == BoardPlayerState.Dead || __instance.PlayerState == BoardPlayerState.Dying) return;
                 if (TurnStatusManager.IsCurrentTurnSkipped(BoardNavigationHelper.TurnActionEpoch)) return;
 
+                BoardNavigationHelper.MarkHitDiceInCurrentEpoch();
                 if (ExactDiceSession.Active && ExactDiceSession.Owner == __instance) ExactDiceSession.Close();
                 if (ForgeAimSession.Active && ForgeAimSession.Owner == __instance) ForgeAimSession.Cancel(false);
                 // 取消尚未到期的道具收尾协程，防止拍骰进入 Moving/WaitingIntersection 后被延迟回调拖回 GetTurnInput
@@ -6566,7 +6628,7 @@ namespace ItemForge
                     int locked;
                     if (TurnStatusManager.TryConsumeExactDiceForTwitch(__instance, out locked))
                     {
-                        roll = locked;
+                        rolled_number = locked;
                         var ahd = F_CurrentAction != null ? F_CurrentAction.GetValue(board) as ActionHitDice : null;
                         if (ahd != null && F_HitDiceRollNumber != null)
                             F_HitDiceRollNumber.SetValue(ahd, (byte)Mathf.Clamp(locked, 1, 255));
@@ -6581,7 +6643,7 @@ namespace ItemForge
                     ForgeDiagnostics.Record(
                         "HitDiceStateHeal",
                         "player=" + (__instance.GamePlayer != null ? __instance.GamePlayer.Name : "player")
-                        + " healed " + st + " -> GetTurnInput before roll=" + roll
+                        + " healed " + st + " -> GetTurnInput before roll=" + rolled_number
                     );
                     BoardNavigationHelper.SetCastingLock(__instance, false);
                     try
@@ -6665,7 +6727,7 @@ namespace ItemForge
         private static readonly System.Reflection.FieldInfo F_CurrentAction = AccessTools.Field(typeof(GameBoardController), "currentAction");
         private static readonly System.Reflection.FieldInfo F_CurMoveSteps = AccessTools.Field(typeof(BoardPlayer), "curMoveSteps");
 
-        private static void Prefix(BoardPlayer __instance, int dir)
+        private static void Prefix(BoardPlayer __instance, int direction)
         {
             try
             {
@@ -6681,7 +6743,7 @@ namespace ItemForge
                         "MoveForkSync",
                         "player=" + (__instance.GamePlayer != null ? __instance.GamePlayer.Name : "player")
                         + " localSteps=" + localSteps + " -> syncedSteps=" + amp.Steps
-                        + " dir=" + dir
+                        + " dir=" + direction
                         + " node=" + (__instance.CurrentNode != null ? __instance.CurrentNode.NodeID : -1)
                     );
                     F_CurMoveSteps.SetValue(__instance, (int)amp.Steps);
@@ -7001,56 +7063,95 @@ namespace ItemForge
         private static readonly System.Reflection.FieldInfo F_InvSlots = AccessTools.Field(typeof(InventoryUI), "itemSlots");
         private static readonly System.Reflection.FieldInfo F_InvGridRect = AccessTools.Field(typeof(InventoryUI), "m_itemGridRect");
         private static readonly System.Reflection.FieldInfo F_InvCurPlayer = AccessTools.Field(typeof(InventoryUI), "curPlayer");
-        private static readonly System.Reflection.MethodInfo M_InvWaitForItemList = AccessTools.Method(typeof(InventoryUI), "WaitForItemList");
+        private static readonly System.Reflection.FieldInfo F_InvWindow = AccessTools.Field(typeof(InventoryUI), "window");
+        private static readonly System.Reflection.MethodInfo M_InvUpdateSize = AccessTools.Method(typeof(InventoryUI), "UpdateInventoryUISize", new Type[] { typeof(int) });
+        private static readonly System.Reflection.MethodInfo M_InvUpdateInventory = AccessTools.Method(typeof(InventoryUI), "UpdateInventory");
 
         /// <summary>
-        /// 联机客机收到房主增删/开关道具并重跑 ItemList.Setup() 后，动态重建原版 InventoryUI 的 itemSlots 与图标绑定，
-        /// 彻底消除开包越界、图标错位或点击槽位偏移！
+        /// 联机客机收到房主增删/开关道具并重跑 ItemList.Setup() 后，同步重建原版 InventoryUI 的 itemSlots 与图标绑定：
+        /// 1. 全程同步原子替换 itemSlots，绝不置 null 等协程，消除切小游戏失活 StartCoroutine 失败与单帧空引用崩溃；
+        /// 2. 100% 对齐原生 InventoryUI.WaitForItemList 槽位构造流程并立刻回绑 curPlayer。
         /// </summary>
         internal static void RebuildInventoryUI()
         {
             try
             {
+                var il = GameManager.ItemList;
+                if (il == null || !il.IsSetup || il.enabledItems == null) return;
                 var ui = GameManager.UIController;
                 var inv = ui != null ? ui.InventoryUI : null;
-                if (inv == null || M_InvWaitForItemList == null || F_InvSlots == null) return;
+                if (inv == null || F_InvSlots == null || F_InvGridRect == null || inv.slotPrefab == null) return;
+
                 var oldSlots = F_InvSlots.GetValue(inv) as Array;
                 if (oldSlots == null || oldSlots.Length == 0) return;
+                var slotType = oldSlots.GetType().GetElementType();
+                if (slotType == null) return;
+                var slotCtor = slotType.GetConstructor(new Type[] { typeof(GameObject) });
+                var fBorder = slotType.GetField("border", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                var fIcon = slotType.GetField("itemIcon", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                var fBtn = slotType.GetField("buttonScript", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                if (slotCtor == null || fBtn == null) return;
 
                 var prevPlayer = F_InvCurPlayer != null ? F_InvCurPlayer.GetValue(inv) as BoardPlayer : null;
-                var gridRect = F_InvGridRect != null ? F_InvGridRect.GetValue(inv) as RectTransform : null;
-                if (gridRect != null)
+                var gridRect = F_InvGridRect.GetValue(inv) as RectTransform;
+                if (gridRect == null) return;
+
+                for (int i = gridRect.childCount - 1; i >= 0; i--)
                 {
-                    for (int i = gridRect.childCount - 1; i >= 0; i--)
+                    var child = gridRect.GetChild(i);
+                    if (child != null)
                     {
-                        var child = gridRect.GetChild(i);
-                        if (child != null)
-                        {
-                            child.gameObject.SetActive(false);
-                            child.SetParent(null, false);
-                            UnityEngine.Object.Destroy(child.gameObject);
-                        }
+                        child.gameObject.SetActive(false);
+                        child.SetParent(null, false);
+                        UnityEngine.Object.Destroy(child.gameObject);
                     }
                 }
-                if (F_InvItems != null) F_InvItems.SetValue(inv, null);
-                F_InvSlots.SetValue(inv, null);
-                inv.StartCoroutine((IEnumerator)M_InvWaitForItemList.Invoke(inv, null));
-                if (prevPlayer != null)
-                    ItemForgePlugin.RunFX(CoRebindInventoryPlayer(inv, prevPlayer));
-                ForgeDiagnostics.Record("ItemsSync", "rebuilt InventoryUI slots for updated enabledItems");
+
+                var enabledItems = il.enabledItems;
+                var newSlots = Array.CreateInstance(slotType, enabledItems.Length);
+                Color defaultBorder = (inv.rarityBorderColors != null && inv.rarityBorderColors.Length > 0)
+                    ? inv.rarityBorderColors[0]
+                    : Color.white;
+
+                for (int i = 0; i < enabledItems.Length; i++)
+                {
+                    var det = enabledItems[i];
+                    var go = UnityEngine.Object.Instantiate(inv.slotPrefab, gridRect.transform);
+                    var slotBoxed = slotCtor.Invoke(new object[] { go });
+                    var border = fBorder != null ? fBorder.GetValue(slotBoxed) as UnityEngine.UI.Image : null;
+                    if (border != null) border.color = defaultBorder;
+                    var icon = fIcon != null ? fIcon.GetValue(slotBoxed) as UnityEngine.UI.Image : null;
+                    if (icon != null && det != null)
+                    {
+                        icon.sprite = det.Icon;
+                        icon.rectTransform.localPosition = det.iconOffset;
+                        icon.rectTransform.sizeDelta = det.iconSize;
+                    }
+                    var btnScript = fBtn.GetValue(slotBoxed) as InventorySlotButton;
+                    if (btnScript != null)
+                    {
+                        btnScript.itemID = i;
+                        btnScript.inventoryUI = inv;
+                    }
+                    newSlots.SetValue(slotBoxed, i);
+                }
+
+                if (F_InvItems != null) F_InvItems.SetValue(inv, enabledItems);
+                F_InvSlots.SetValue(inv, newSlots);
+
+                if (M_InvUpdateSize != null) M_InvUpdateSize.Invoke(inv, new object[] { enabledItems.Length });
+                var win = F_InvWindow != null ? F_InvWindow.GetValue(inv) as MainMenuWindow : null;
+                if (win != null) win.UpdateSelectables();
+                if (prevPlayer != null) inv.SetInventoryPlayer(prevPlayer);
+                if (inv.isActiveAndEnabled && M_InvUpdateInventory != null)
+                    inv.StartCoroutine((IEnumerator)M_InvUpdateInventory.Invoke(inv, null));
+
+                ForgeDiagnostics.Record("ItemsSync", "synchronously rebuilt InventoryUI slots=" + enabledItems.Length);
             }
             catch (Exception e)
             {
                 ItemForgePlugin.Log.LogWarning("[ItemForge] 重建 InventoryUI 槽位异常: " + e.Message);
             }
-        }
-
-        private static IEnumerator CoRebindInventoryPlayer(InventoryUI inv, BoardPlayer player)
-        {
-            yield return null;
-            yield return null;
-            if (inv == null || player == null) yield break;
-            try { inv.SetInventoryPlayer(player); } catch { }
         }
 
         internal static bool IsRuntimeDisabledByHost(ulong itemId)
@@ -8551,26 +8652,49 @@ namespace ItemForge
 
         private static IEnumerator CoRunDeferredComboSteps(BoardPlayer self, BoardPlayer explicitTarget, List<ForgeEffectStep> steps, BoardPlayer reflectedOwner, int seed)
         {
-            yield return new WaitForSecondsRealtime(0.55f);
-            float wait = 0f;
-            while (BoardNavigationHelper.IsBusy(self) && wait < 12f)
-            {
-                wait += Time.unscaledDeltaTime;
-                yield return null;
-            }
-            if (self == null || self.LocalHealth <= 0 || self.PlayerState == BoardPlayerState.Dead || self.PlayerState == BoardPlayerState.Dying)
-                yield break;
-            var tmpGo = new GameObject("ForgeDeferredCombo");
+            int epoch = BoardNavigationHelper.TurnActionEpoch;
+            int fxGen = BoardNavigationHelper.BeginAsyncEffect();
             try
             {
-                var runner = tmpGo.AddComponent<ForgeItem>();
-                ForgeRand.BeginSeed(seed);
-                try { runner.RunComboStepsNow(self, explicitTarget, steps, reflectedOwner, true); }
-                finally { ForgeRand.EndSeed(); }
+                yield return new WaitForSecondsRealtime(0.55f);
+                if (fxGen != BoardNavigationHelper.SessionGeneration || epoch != BoardNavigationHelper.TurnActionEpoch)
+                    yield break;
+                float wait = 0f;
+                while (wait < 12f && fxGen == BoardNavigationHelper.SessionGeneration && epoch == BoardNavigationHelper.TurnActionEpoch)
+                {
+                    bool otherBusy = BoardNavigationHelper.ActiveAsyncEffects > 1 ||
+                                     BoardNavigationHelper.IsForgeInteractionActive ||
+                                     (self != null && (self.IsInInteractionSession ||
+                                         self.PlayerState == BoardPlayerState.MoveArc ||
+                                         self.PlayerState == BoardPlayerState.MoveJump ||
+                                         self.PlayerState == BoardPlayerState.MoveTeleport ||
+                                         self.PlayerState == BoardPlayerState.Ragdolling ||
+                                         self.PlayerState == BoardPlayerState.Interacting ||
+                                         self.PlayerState == BoardPlayerState.MakingInteractionChoice));
+                    if (!otherBusy) break;
+                    wait += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+                if (fxGen != BoardNavigationHelper.SessionGeneration || epoch != BoardNavigationHelper.TurnActionEpoch)
+                    yield break;
+                if (self == null || self.LocalHealth <= 0 || self.PlayerState == BoardPlayerState.Dead || self.PlayerState == BoardPlayerState.Dying)
+                    yield break;
+                var tmpGo = new GameObject("ForgeDeferredCombo");
+                try
+                {
+                    var runner = tmpGo.AddComponent<ForgeItem>();
+                    ForgeRand.BeginSeed(seed);
+                    try { runner.RunComboStepsNow(self, explicitTarget, steps, reflectedOwner, true); }
+                    finally { ForgeRand.EndSeed(); }
+                }
+                finally
+                {
+                    UnityEngine.Object.Destroy(tmpGo, 0.2f);
+                }
             }
             finally
             {
-                UnityEngine.Object.Destroy(tmpGo, 0.2f);
+                BoardNavigationHelper.EndAsyncEffectScoped(fxGen);
             }
         }
 
@@ -8695,7 +8819,8 @@ namespace ItemForge
                             BoardCameraDirector.FocusTarget(self, t.transform, 1.6f, 1.05f, 45f, 0.65f);
                             NativeAssetVault.EnsureHarvested();
                             NativeAssetVault.PlayClip(NativeAssetVault.SwingClip, t.MidPoint, 0.9f, 0.95f);
-                            if (!NativeAssetVault.TryConsumeCactusShield(t, self.transform.position, 18f))
+                            bool hasGhost = TurnStatusManager.HasActiveStatus(t, "ghost");
+                            if (hasGhost || !NativeAssetVault.TryConsumeCactusShield(t, self.transform.position, 18f))
                             {
                                 int turns = secondaryAmount > 0 ? secondaryAmount : 1;
                                 NativeAssetVault.SpawnImpact(t.MidPoint, 1.0f);
@@ -8995,6 +9120,11 @@ namespace ItemForge
                         {
                             BoardCameraDirector.FocusGlobal(self, 1.8f, 0.35f);
                             int transfer = Mathf.Max(1, Mathf.Min(richest.Gold, amount > 0 ? amount : richest.Gold / 2));
+                            if (richest != self && TryReflectGlobalHit(self, richest, "劫富济贫", c =>
+                            {
+                                int back = Mathf.Min(transfer, Mathf.Max(0, c.Gold));
+                                if (back > 0) { c.RemoveGold(back, true, true); }
+                            })) break;
                             // 一半直接飞钥匙扶弱，一半物理撒落棋盘让全员疯抢/吸走！
                             int directPart = Mathf.Max(1, transfer / 2);
                             int scatterPart = Mathf.Max(0, transfer - directPart);
@@ -9345,7 +9475,7 @@ namespace ItemForge
                                 }
                                 // X02: 若偷到对方背包里的木马假道具，木马陷阱随道具转移到偷包者身上！
                                 TrojanItemManager.TransferSlot(t, self, idx);
-                                var stolenDet = GameManager.GetItemFromItemIndex(idx);
+                                var stolenDet = ItemForgePlugin.SafeGetItemDetails(idx);
                                 string stolenName = stolenDet != null ? stolenDet.TranslatedName : "神秘道具";
                                 NativeAssetVault.PopWorldText(t, "被顺走【" + stolenName + "】!", WorldTextType.Damage, 2.0f);
                                 NativeAssetVault.PopWorldText(self, "顺手牵羊【" + stolenName + "】!", WorldTextType.GiveGold, 2.0f);
@@ -9670,7 +9800,7 @@ namespace ItemForge
                                     owned.RemoveAt(pickPos);
                                     if (ZP.Net.NetSystem.IsServer)
                                         self.GiveItem((byte)itemIdx, true, Vector3.zero);
-                                    var det = GameManager.GetItemFromItemIndex(itemIdx);
+                                    var det = ItemForgePlugin.SafeGetItemDetails(itemIdx);
                                     clonedNames.Add(det != null ? det.TranslatedName : "神装");
                                 }
                                 NativeAssetVault.PopWorldText(t, "背包已被盗版扫描!", WorldTextType.Damage, 1.9f);
@@ -10066,9 +10196,8 @@ namespace ItemForge
                         yield break;
                     }
 
-                    try { cur.LeaveNode(player); } catch { }
+                    // 原生 BoardPlayer.set_CurrentNode 内部已自动执行旧格 LeaveNode 与新格 EnterNode，严禁重复调用
                     player.CurrentNode = next;
-                    try { next.EnterNode(player); } catch { }
                     cur = next;
                     if (next.CurrentNodeType != BoardNodeType.Pathing) remaining--;
 
@@ -10137,11 +10266,24 @@ namespace ItemForge
         }
 
         // ==================== 演出协程 ====================
-        /// <summary>v4.4 安全精准设置玩家血量（乾坤血条互换专用，走原生 NetVar 同步且绝不误杀）</summary>
+        private static readonly System.Reflection.MethodInfo M_SetProxyHealth = AccessTools.Method(typeof(BoardActor), "set_ProxyHealth", new Type[] { typeof(short) });
+
+        /// <summary>v4.4 安全精准设置玩家血量（乾坤血条互换专用：直接写原生 BoardActor.ProxyHealth + 同步 NetVar，绕过仙人掌/礼盒/一击必杀拦截且绝不误碎护盾）</summary>
         private static void SetPlayerHealthSafe(BoardPlayer p, int targetHp)
         {
             if (p == null) return;
-            int clamped = Mathf.Clamp(targetHp, 1, Mathf.Max(30, (int)p.maxHealth));
+            short clamped = (short)Mathf.Clamp(targetHp, 1, Mathf.Max(30, (int)p.maxHealth));
+            try
+            {
+                if (M_SetProxyHealth != null)
+                {
+                    M_SetProxyHealth.Invoke(p, new object[] { clamped });
+                    var ui = GameManager.UIController;
+                    if (ui != null) ui.UpdateScores();
+                    return;
+                }
+            }
+            catch { }
             int cur = p.LocalHealth;
             if (clamped > cur)
                 p.ApplyHeal(clamped - cur);
@@ -10153,15 +10295,20 @@ namespace ItemForge
         internal static IEnumerator CoHitchhikePull(BoardPlayer hitcher, BoardPlayer driver, BoardNode dest, int stealAmt)
         {
             if (hitcher == null || driver == null || dest == null) yield break;
+            int fxGen = BoardNavigationHelper.SessionGeneration;
             yield return new WaitForSeconds(0.2f);
-            if (hitcher == null || driver == null || dest == null) yield break;
+            var board = GameManager.Board;
+            if (fxGen != BoardNavigationHelper.SessionGeneration || board == null || board.BoardState != GameBoardState.PlayTurns) yield break;
+            if (!IsAvailableTarget(hitcher) || driver == null || dest == null) yield break;
 
             string hName = hitcher.GamePlayer != null ? hitcher.GamePlayer.Name : "搭车人";
             string dName = driver.GamePlayer != null ? driver.GamePlayer.Name : "司机";
             NativeAssetVault.ShowBanner("赖皮顺风车! " + hName + " 紧跟 " + dName + " 免费飞来!", LargeTextType.Neutral, 2.0f);
             yield return BoardNavigationHelper.CoSafeArcToNode(driver, hitcher, dest, 16f, 14f, 0, false);
 
-            if (hitcher != null && driver != null && stealAmt > 0 && driver.Gold > 0)
+            board = GameManager.Board;
+            if (fxGen != BoardNavigationHelper.SessionGeneration || board == null || board.BoardState != GameBoardState.PlayTurns) yield break;
+            if (IsAvailableTarget(hitcher) && driver != null && stealAmt > 0 && driver.Gold > 0)
             {
                 int taken = Mathf.Min(stealAmt, driver.Gold);
                 if (taken > 0)
@@ -10193,6 +10340,22 @@ namespace ItemForge
                 {
                     if (p == null || p.Gold <= 0) continue;
                     int take = Mathf.Min(p.Gold, Mathf.Max(1, Mathf.CeilToInt(p.Gold * ratio)));
+                    bool reflected = false;
+                    if (p != self)
+                    {
+                        var teamMembers = GameManager.PlayingTeamMode && p.GamePlayer != null && p.GamePlayer.GameTeam != null
+                            ? all.Where(m => m.GamePlayer != null && m.GamePlayer.GameTeam == p.GamePlayer.GameTeam && m != self).ToList()
+                            : new List<BoardPlayer> { p };
+                        foreach (var tm in teamMembers)
+                        {
+                            if (TryReflectGlobalHit(self, tm, "钥匙雨", c =>
+                            {
+                                int recoil = Mathf.Min(4, Mathf.Max(0, c.Gold));
+                                if (recoil > 0) c.RemoveGold(recoil, true, true);
+                            })) { reflected = true; break; }
+                        }
+                    }
+                    if (reflected) continue;
                     p.RemoveGold(take, true, false);
                     NativeAssetVault.PopWorldText(p, "震出 -" + take + " 钥匙!", WorldTextType.Damage, 1.8f);
                     totalPool += take;
@@ -10306,18 +10469,20 @@ namespace ItemForge
                                 NativeAssetVault.SpawnFlyingKeys(top.MidPoint, bot.MidPoint, 6);
                                 var nTop = top.CurrentNode;
                                 var nBot = bot.CurrentNode;
-                                ItemForgePlugin.RunFX(BoardNavigationHelper.CoSafeArcToNode(self, top, nBot, 16f, 15f, 0, false));
+                                ItemForgePlugin.RunFX(BoardNavigationHelper.CoSafeArcToNode(self, top, nBot, 16f, 15f, 0, top == self));
                                 ItemForgePlugin.RunFX(BoardNavigationHelper.CoSafeArcToNode(self, bot, nTop, 16f, 15f, 0, bot == self));
                             }
                         }
                         break;
 
                     case 2:
-                        // 全员热土豆派对：所有对手集体挂上 2 轮引信热土豆！
+                        // 全员热土豆派对：所有对手集体挂上 2 轮引信热土豆（尊重因果律反弹镜）
                         NativeAssetVault.ShowBanner("疯人院事件【热土豆狂欢】! 所有对手头顶挂满传花炸弹!", LargeTextType.PlayerKilled, 2.5f);
                         foreach (var o in others)
                         {
                             if (o == null) continue;
+                            if (TryReflectGlobalHit(self, o, "热土豆", c => TurnStatusManager.ApplyStatus(c, o, "delay_bomb", 2, 8)))
+                                continue;
                             TurnStatusManager.ApplyStatus(o, self, "delay_bomb", 2, 8);
                             NativeAssetVault.PopWorldText(o, "喜提传花热土豆!", WorldTextType.SwiftShootersBomb, 2.0f);
                         }
@@ -10468,12 +10633,9 @@ namespace ItemForge
                             ItemForgePlugin.RunFX(ForgeAimSession.CoRecoverDeadTurnOwner(target, epoch));
                     }
                     else if (holdLock &&
-                             !TurnStatusManager.IsCurrentTurnSkipped(epoch) &&
                              BoardNavigationHelper.ActiveAsyncEffects <= 1 &&
                              target.PlayerState == BoardPlayerState.Idle &&
-                             !target.IsRollingDice &&
-                             target.MoveStepsRemaining <= 0 &&
-                             !target.IsInInteractionSession)
+                             BoardNavigationHelper.CanRestoreTurnInput(target, board, epoch, false))
                     {
                         ForgeAimSession.RestoreTurnStateOnly(target);
                     }
@@ -10532,12 +10694,9 @@ namespace ItemForge
                                 ItemForgePlugin.RunFX(ForgeAimSession.CoRecoverDeadTurnOwner(target, epoch));
                         }
                         else if (holdLock &&
-                                 !TurnStatusManager.IsCurrentTurnSkipped(epoch) &&
                                  BoardNavigationHelper.ActiveAsyncEffects <= 1 &&
                                  target.PlayerState == BoardPlayerState.Idle &&
-                                 !target.IsRollingDice &&
-                                 target.MoveStepsRemaining <= 0 &&
-                                 !target.IsInInteractionSession)
+                                 BoardNavigationHelper.CanRestoreTurnInput(target, board, epoch, false))
                         {
                             ForgeAimSession.RestoreTurnStateOnly(target);
                         }
@@ -10763,7 +10922,8 @@ namespace ItemForge
                 NativeAssetVault.PlayClip(NativeAssetVault.SwingClip, target.MidPoint, 1.1f, 0.95f);
                 NativeAssetVault.SpawnImpact(target.MidPoint, 0.95f);
 
-                if (NativeAssetVault.TryConsumeCactusShield(target, source != null ? source.transform.position : target.transform.position, 22f))
+                bool yeetHasGhost = TurnStatusManager.HasActiveStatus(target, "ghost");
+                if (!yeetHasGhost && NativeAssetVault.TryConsumeCactusShield(target, source != null ? source.transform.position : target.transform.position, 22f))
                 {
                     yield return new WaitForSeconds(0.45f);
                     yield break;
@@ -10824,7 +10984,8 @@ namespace ItemForge
                     board.Camera.TargetCameraAngle = 48f;
                 }
                 NativeAssetVault.EnsureHarvested();
-                if (NativeAssetVault.TryConsumeCactusShield(target, source != null ? source.transform.position : target.transform.position, 16f))
+                bool boingHasGhost = TurnStatusManager.HasActiveStatus(target, "ghost");
+                if (!boingHasGhost && NativeAssetVault.TryConsumeCactusShield(target, source != null ? source.transform.position : target.transform.position, 16f))
                 {
                     yield return new WaitForSeconds(0.45f);
                     yield break;

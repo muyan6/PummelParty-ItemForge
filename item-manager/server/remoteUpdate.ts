@@ -15,8 +15,8 @@ import { extractArchiveOrIfPkg } from './cryptoVault.js';
 
 const execFileAsync = promisify(execFile);
 
-export const LOCAL_APP_VERSION = '1.2.8';
-export const LOCAL_MOD_VERSION = '1.2.8';
+export const LOCAL_APP_VERSION = '1.2.9';
+export const LOCAL_MOD_VERSION = '1.2.9';
 export const RELEASE_REPO_BASE = 'https://gitee.com/huasjj/pummel-toybox-release';
 export const GITHUB_RELEASE_REPO_BASE = 'https://github.com/muyan6/PummelParty-ItemForge';
 export const GITHUB_LATEST_RELEASE_API = 'https://api.github.com/repos/muyan6/PummelParty-ItemForge/releases/latest';

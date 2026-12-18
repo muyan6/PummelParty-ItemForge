@@ -1,4 +1,4 @@
-# Pummel Party — ItemForge Studio (`v1.2.8`)
+# Pummel Party — ItemForge Studio (`v1.2.9`)
 
 > 专为《揍击派对》（Pummel Party）打造的开源自定义道具工坊、游戏内 BepInEx/Harmony 插件引擎与桌面管理工具。
 
@@ -23,14 +23,15 @@
 ```text
 .
 ├── pummel_re/ItemForge/      # 游戏内 C# BepInEx/Harmony 插件源码与一键编译脚本
-│   ├── ItemForge.cs          # 核心引擎、70 种道具机制与 26 个 Harmony 补丁
+│   ├── ItemForge.cs          # 核心引擎、70 种道具机制与 30 个 Harmony 补丁
 │   ├── ItemForge.BoardModes.cs # 大富翁买地收租 & 流动黑市扩展玩法
 │   ├── ItemForge.Models.cs   # 程序化 Low-Poly 3D 模型库与 .obj 加载器
 │   ├── ItemForge.NetExtensions.cs # 联机扩展协议与分片同步
 │   ├── ItemForge.Vault.cs    # 内置资产金库与字符串加密运行时
 │   ├── ForgeObfuscator.cs    # 构建期 Mono.Cecil 资产打包与加固工具
 │   ├── GenIcons.cs           # 48 张默认道具图标生成器
-│   ├── Build-ItemForge.ps1   # C# 插件构建与静态/加固校验门禁
+│   ├── Build-ItemForge.ps1   # C# 插件构建与静态/加固/IL契约校验门禁
+│   ├── Verify-ItemForgeContracts.ps1 # 30 个 Harmony 补丁与原生 IL 契约验证门禁
 │   ├── items.json            # 48 件内置道具默认定义
 │   └── config.json           # 插件默认配置
 ├── item-manager/             # 可视化道具工坊（Web + Windows WebView2 桌面端）
@@ -87,7 +88,7 @@ powershell -ExecutionPolicy Bypass -File pummel_re/ItemForge/Build-ItemForge.ps1
 powershell -ExecutionPolicy Bypass -File pummel_re/ItemForge/Build-ItemForge.ps1
 ```
 
-> 详细的代码模块索引、26 个 Harmony 补丁速查表、F8 沙盒调试与联机红线见 **[开发者与修 Bug 排障指南](docs/DEVELOPMENT.md)**。
+> 详细的代码模块索引、Harmony 补丁速查表、F8 沙盒调试与联机红线见 **[开发者与修 Bug 排障指南](docs/DEVELOPMENT.md)**。
 
 ### 3. 构建 Windows 独立安装包（可选）
 
