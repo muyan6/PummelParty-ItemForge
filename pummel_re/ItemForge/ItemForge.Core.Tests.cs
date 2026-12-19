@@ -1,0 +1,304 @@
+using System;
+using System.Collections.Generic;
+using ItemForge;
+
+internal static class ItemForgeCoreTestRunner
+{
+    private static int _passed;
+    private static int _failed;
+
+    private static void Assert(bool condition, string name)
+    {
+        if (condition)
+        {
+            _passed++;
+        }
+        else
+        {
+            _failed++;
+            Console.Error.WriteLine("[FAIL] " + name);
+        }
+    }
+
+    public static int Main()
+    {
+        TestTurnControlLeasesAndGenerations();
+        TestTurnControlRecoveryAndRevive();
+        TestStatusCatalogInvariants();
+        TestEffectDefenseMatrix();
+        TestBountyAndMineFlags();
+        TestDecisionTapeDeterminism();
+
+        Console.WriteLine("[UnitTestGate] ItemForge.Core tests: " + _passed + " passed, " + _failed + " failed.");
+        return _failed == 0 ? 0 : 1;
+    }
+
+    private static void TestTurnControlLeasesAndGenerations()
+    {
+        var tc = new TurnControlState();
+        // P1-6: Reference-counted interaction leases must stay active until ALL overlapping leases finish
+        var l1 = tc.BeginInteractionLease(1);
+        var l2 = tc.BeginInteractionLease(2);
+        Assert(tc.IsInteractionActive && tc.ActiveInteractionLeases == 2, "Interaction leases increment to 2");
+        tc.EndInteractionLease(l1.SessionGen);
+        Assert(tc.IsInteractionActive && tc.ActiveInteractionLeases == 1, "Releasing 1 of 2 interaction leases keeps guard active");
+        tc.EndInteractionLease(l2.SessionGen);
+        Assert(!tc.IsInteractionActive && tc.ActiveInteractionLeases == 0, "Releasing 2nd interaction lease clears guard");
+
+        // Stale session generation must never decrement new match leases
+        var oldAsync = tc.BeginAsyncLease(1);
+        tc.ResetAsyncState();
+        var newAsync = tc.BeginAsyncLease(1);
+        tc.EndAsyncLease(oldAsync.SessionGen);
+        Assert(tc.ActiveAsyncEffects == 1, "Stale SessionGeneration EndAsyncLease does not touch new session");
+        tc.EndAsyncLease(newAsync.SessionGen);
+        Assert(tc.ActiveAsyncEffects == 0, "Current SessionGeneration EndAsyncLease decrements cleanly");
+    }
+
+    private static void TestTurnControlRecoveryAndRevive()
+    {
+        var tc = new TurnControlState();
+        tc.BumpEpoch();
+        int ep = tc.TurnActionEpoch;
+
+        TurnRecoveryContext ctx = new TurnRecoveryContext();
+        ctx.ExpectedEpoch = ep;
+        ctx.ExpectedSessionGen = tc.SessionGeneration;
+        ctx.IsBoardPlayTurns = true;
+        ctx.IsCurrentPlayer = true;
+        ctx.PlayerStateCode = TurnControlState.STATE_IDLE;
+        ctx.AllowCompletedInteraction = true;
+
+        // While native BoardAction (e.g. ActionKillPlayer) is busy, must WaitMore instead of abandoning restore
+        ctx.IsBoardActionBusy = true;
+        Assert(tc.EvaluateTurnRecovery(ctx) == TurnRecoveryDecision.WaitMore, "BoardActionBusy yields WaitMore");
+
+        // Once BoardAction finishes, pre-roll Idle restores GetTurnInput
+        ctx.IsBoardActionBusy = false;
+        Assert(tc.EvaluateTurnRecovery(ctx) == TurnRecoveryDecision.RestoreTurnInput, "Pre-roll Idle restores GetTurnInput");
+
+        // Native interaction / transient state yields WaitMore; remaining move steps yields None
+        ctx.IsInNativeInteraction = true;
+        Assert(tc.EvaluateTurnRecovery(ctx) == TurnRecoveryDecision.WaitMore, "InNativeInteraction yields WaitMore");
+        ctx.IsInNativeInteraction = false;
+        ctx.IsPlayerInNativeTransientState = true;
+        Assert(tc.EvaluateTurnRecovery(ctx) == TurnRecoveryDecision.WaitMore, "NativeTransientState yields WaitMore");
+        ctx.IsPlayerInNativeTransientState = false;
+        ctx.HasMoveStepsRemaining = true;
+        Assert(tc.EvaluateTurnRecovery(ctx) == TurnRecoveryDecision.None, "HasMoveStepsRemaining blocks GetTurnInput restore");
+        ctx.HasMoveStepsRemaining = false;
+
+        // After HitDice in same epoch, must NOT restore GetTurnInput
+        tc.MarkHitDiceInCurrentEpoch();
+        Assert(tc.EvaluateTurnRecovery(ctx) == TurnRecoveryDecision.None, "Post-HitDice never restores GetTurnInput");
+
+        // Skipped turn must NOT restore GetTurnInput
+        tc.BumpEpoch();
+        ctx.ExpectedEpoch = tc.TurnActionEpoch;
+        tc.MarkCurrentTurnSkipped(tc.TurnActionEpoch);
+        Assert(tc.EvaluateTurnRecovery(ctx) == TurnRecoveryDecision.None, "Skipped turn never restores GetTurnInput");
+
+        // Dead turn owner triggers DeadRecovery
+        tc.BumpEpoch();
+        ctx.ExpectedEpoch = tc.TurnActionEpoch;
+        ctx.IsPlayerDeadOrDying = true;
+        Assert(tc.EvaluateTurnRecovery(ctx) == TurnRecoveryDecision.TriggerDeadRecovery, "Dead CurPlayer triggers DeadRecovery");
+
+        // Revive preKillState healing matrix
+        Assert(TurnControlState.EvaluateRevivePreKillState(TurnControlState.STATE_IDLE, true) == TurnControlState.STATE_GET_TURN_INPUT, "Pre-roll revive Idle -> GetTurnInput");
+        Assert(TurnControlState.EvaluateRevivePreKillState(TurnControlState.STATE_INVENTORY_OPEN, true) == TurnControlState.STATE_GET_TURN_INPUT, "Pre-roll revive InventoryOpen -> GetTurnInput");
+        Assert(TurnControlState.EvaluateRevivePreKillState(TurnControlState.STATE_ITEM_USING, true) == TurnControlState.STATE_GET_TURN_INPUT, "Pre-roll revive ItemUsing -> GetTurnInput");
+        Assert(TurnControlState.EvaluateRevivePreKillState(TurnControlState.STATE_RAGDOLLING, true) == TurnControlState.STATE_GET_TURN_INPUT, "Pre-roll revive Ragdolling -> GetTurnInput");
+        Assert(TurnControlState.EvaluateRevivePreKillState(TurnControlState.STATE_VIEWING_MAP, true) == TurnControlState.STATE_GET_TURN_INPUT, "Pre-roll revive ViewingMap -> GetTurnInput");
+        Assert(TurnControlState.EvaluateRevivePreKillState(TurnControlState.STATE_MOVE_OFFSET, true) == TurnControlState.STATE_GET_TURN_INPUT, "Pre-roll revive MoveOffset -> GetTurnInput");
+        Assert(TurnControlState.EvaluateRevivePreKillState(TurnControlState.STATE_ITEM_USING, false) == TurnControlState.STATE_IDLE, "Off-turn revive ItemUsing -> Idle");
+        Assert(TurnControlState.EvaluateRevivePreKillState(TurnControlState.STATE_MOVING, false) == TurnControlState.STATE_MOVING, "Mid-walk revive preserves Moving");
+
+        // Graveyard StartRespawn tracking: during StartRespawn's Idle WaitForSeconds(1s/2s) windows,
+        // player MUST be treated as busy so CoRestoreTurnOnly / CoRecoverDeadTurnOwner never race with StartRespawn
+        tc.BumpEpoch();
+        ctx.ExpectedEpoch = tc.TurnActionEpoch;
+        ctx.IsPlayerDeadOrDying = false;
+        ctx.PlayerStateCode = TurnControlState.STATE_IDLE;
+        tc.SetRespawning(3, true);
+        Assert(tc.IsRespawning(3), "SetRespawning marks player 3 active");
+        Assert(tc.IsBusy(false, TurnControlState.STATE_IDLE, 3), "IsBusy returns true during StartRespawn Idle wait window");
+        Assert(!tc.IsBusy(false, TurnControlState.STATE_IDLE, 4), "IsBusy does not block unrelated player 4");
+        ctx.IsPlayerRespawning = true;
+        Assert(tc.EvaluateTurnRecovery(ctx) == TurnRecoveryDecision.WaitMore, "EvaluateTurnRecovery yields WaitMore during StartRespawn");
+        Assert(!tc.CanRestoreTurnInput(ctx), "CanRestoreTurnInput blocks premature restore during StartRespawn");
+        Assert(!TurnControlState.ShouldQueuePostRespawnRollDice(false, true, false, false, false, true, false, false), "Post-respawn RollDice waits while StartRespawn still running");
+        tc.SetRespawning(3, false);
+        ctx.IsPlayerRespawning = false;
+        Assert(tc.EvaluateTurnRecovery(ctx) == TurnRecoveryDecision.RestoreTurnInput, "Once StartRespawn ends, Idle pre-roll restores GetTurnInput");
+        Assert(TurnControlState.ShouldQueuePostRespawnRollDice(false, true, false, false, false, false, false, false), "Post-respawn RollDice queues once ActionKillPlayer + StartRespawn both finish");
+        Assert(!TurnControlState.ShouldQueuePostRespawnRollDice(false, true, true, false, false, false, false, false), "Post-respawn RollDice does not fire if player already hit dice");
+
+        // Exact Assembly-CSharp BoardPlayerState numeric values (guards against enum drift)
+        Assert(TurnControlState.STATE_MOVE_OFFSET == 4, "STATE_MOVE_OFFSET == 4");
+        Assert(TurnControlState.STATE_VIEWING_MAP == 6, "STATE_VIEWING_MAP == 6");
+        Assert(TurnControlState.STATE_MAKING_INTERACTION_CHOICE == 9, "STATE_MAKING_INTERACTION_CHOICE == 9");
+        Assert(TurnControlState.STATE_INTERACTING == 10, "STATE_INTERACTING == 10");
+        Assert(TurnControlState.STATE_COMPLETED_DIRECTION == 12, "STATE_COMPLETED_DIRECTION == 12");
+        Assert(TurnControlState.STATE_MOVE_TELEPORT == 17, "STATE_MOVE_TELEPORT == 17");
+        Assert(TurnControlState.STATE_MOVE_JUMP == 18, "STATE_MOVE_JUMP == 18");
+        Assert(tc.IsTransientNativeState(TurnControlState.STATE_MOVE_OFFSET), "MoveOffset(4) is transient");
+        Assert(!tc.IsTransientNativeState(TurnControlState.STATE_VIEWING_MAP), "ViewingMap(6) is NOT transient");
+    }
+
+    private static void TestStatusCatalogInvariants()
+    {
+        // P1-2: soul_link is both negative and symmetric pair
+        Assert(StatusCatalog.IsNegative("soul_link"), "soul_link is negative");
+        Assert(StatusCatalog.IsSymmetricPair("soul_link"), "soul_link is symmetric pair");
+
+        // P0-6: Start-turn bombs & movement/rent debuffs must be preserved across turn_skip
+        string[] keepOnSkip = new string[]
+        {
+            "delay_present", "delay_giant", "delay_bomb", "key_parasite",
+            "chicken", "shrink", "muted", "extreme_dice", "reverse_move",
+            "pancake", "iron_ball", "tornado", "hitchhike", "rocket_boots"
+        };
+        for (int i = 0; i < keepOnSkip.Length; i++)
+            Assert(StatusCatalog.ShouldPreserveOnSkippedTurn(keepOnSkip[i]), "PreserveOnSkippedTurn: " + keepOnSkip[i]);
+
+        // P1-4: Start-turn triggered debuffs bounced onto CurPlayer must buffer same-turn EndTurn decrement
+        string[] bufferOnSelf = new string[] { "delay_present", "delay_giant", "key_parasite", "delay_bomb" };
+        for (int i = 0; i < bufferOnSelf.Length; i++)
+        {
+            Assert(StatusCatalog.ShouldBufferSameTurnEndDecrement(bufferOnSelf[i], true), "BufferSameTurnEndDecrement(curPlayer=true): " + bufferOnSelf[i]);
+            Assert(!StatusCatalog.ShouldBufferSameTurnEndDecrement(bufferOnSelf[i], false), "BufferSameTurnEndDecrement(curPlayer=false): " + bufferOnSelf[i]);
+        }
+    }
+
+    private static void TestEffectDefenseMatrix()
+    {
+        EffectCategory[] hostileCats = new EffectCategory[]
+        {
+            EffectCategory.Damage,
+            EffectCategory.DamageWithRagdoll,
+            EffectCategory.ControlDebuff,
+            EffectCategory.Displacement,
+            EffectCategory.DisplacementWithDamage,
+            EffectCategory.EconomySteal,
+            EffectCategory.TrojanPlant,
+            EffectCategory.SymmetricSwap
+        };
+
+        // 1. Native Present blocks EVERY hostile category without breaking Cactus or ragdolling
+        for (int i = 0; i < hostileCats.Length; i++)
+        {
+            TargetDefenseSnapshot snap = new TargetDefenseSnapshot();
+            snap.IsAlive = true;
+            snap.HasPresentShield = true;
+            snap.HasCactus = true;
+            var d = EffectDefenseRules.Resolve(hostileCats[i], snap, true);
+            Assert(d.Outcome == DefenseOutcome.BlockedByPresent && !d.ConsumeCactus && !d.AllowRagdoll && !d.AllowDamage,
+                "Present blocks " + hostileCats[i]);
+        }
+
+        // 2. Ghost + Cactus: NEVER consumes Cactus, NEVER ragdolls, NEVER deals damage across ALL categories!
+        for (int i = 0; i < hostileCats.Length; i++)
+        {
+            TargetDefenseSnapshot snap = new TargetDefenseSnapshot();
+            snap.IsAlive = true;
+            snap.HasGhost = true;
+            snap.HasCactus = true;
+            var d = EffectDefenseRules.Resolve(hostileCats[i], snap, false);
+            Assert(!d.ConsumeCactus && !d.AllowRagdoll && !d.AllowDamage,
+                "Ghost+Cactus invariant holds for " + hostileCats[i]);
+        }
+
+        // 3. DamageWithRagdoll against Ghost returns BlockedByGhost
+        {
+            TargetDefenseSnapshot snap = new TargetDefenseSnapshot();
+            snap.IsAlive = true;
+            snap.HasGhost = true;
+            var d = EffectDefenseRules.Resolve(EffectCategory.DamageWithRagdoll, snap, false);
+            Assert(d.Outcome == DefenseOutcome.BlockedByGhost && !d.AllowRagdoll, "Ghost blocks DamageWithRagdoll with AllowRagdoll=false");
+        }
+
+        // 4. Cactus without Ghost blocks Damage / ControlDebuff / Displacement / DisplacementWithDamage
+        EffectCategory[] cactusBlocked = new EffectCategory[]
+        {
+            EffectCategory.Damage, EffectCategory.DamageWithRagdoll,
+            EffectCategory.ControlDebuff, EffectCategory.Displacement, EffectCategory.DisplacementWithDamage
+        };
+        for (int i = 0; i < cactusBlocked.Length; i++)
+        {
+            TargetDefenseSnapshot snap = new TargetDefenseSnapshot();
+            snap.IsAlive = true;
+            snap.HasCactus = true;
+            var d = EffectDefenseRules.Resolve(cactusBlocked[i], snap, false);
+            Assert(d.Outcome == DefenseOutcome.BlockedByCactus && d.ConsumeCactus && !d.AllowRagdoll && !d.AllowDamage,
+                "Cactus blocks " + cactusBlocked[i]);
+        }
+
+        // 5. SpellReflect reflects hostile, cancels symmetric, and stops infinite recursion
+        {
+            TargetDefenseSnapshot snap = new TargetDefenseSnapshot();
+            snap.IsAlive = true;
+            snap.HasSpellReflect = true;
+            Assert(EffectDefenseRules.Resolve(EffectCategory.ControlDebuff, snap, true).Outcome == DefenseOutcome.ReflectedToCaster, "Reflect bounces ControlDebuff");
+            Assert(EffectDefenseRules.Resolve(EffectCategory.SymmetricSwap, snap, true).Outcome == DefenseOutcome.CancelledSymmetricReflect, "Reflect cancels SymmetricSwap");
+            snap.IsReflectedPass = true;
+            Assert(EffectDefenseRules.Resolve(EffectCategory.ControlDebuff, snap, true).Outcome == DefenseOutcome.Proceed, "ReflectedPass does not bounce infinitely");
+        }
+
+        // 6. TwitchJailed, Dead, and SelfCast invariants
+        {
+            TargetDefenseSnapshot snap = new TargetDefenseSnapshot();
+            snap.IsAlive = true;
+            snap.IsTwitchJailed = true;
+            Assert(EffectDefenseRules.Resolve(EffectCategory.Damage, snap, true).Outcome == DefenseOutcome.BlockedByInvalidTarget, "TwitchJailed blocked");
+            snap.IsTwitchJailed = false;
+            snap.IsAlive = false;
+            Assert(EffectDefenseRules.Resolve(EffectCategory.Damage, snap, true).Outcome == DefenseOutcome.BlockedByInvalidTarget, "Dead target blocked");
+            snap.IsAlive = true;
+            snap.HasPresentShield = true;
+            snap.HasCactus = true;
+            snap.HasSpellReflect = true;
+            snap.IsSelfCast = true;
+            var selfDec = EffectDefenseRules.Resolve(EffectCategory.SelfBuff, snap, true);
+            Assert(selfDec.Outcome == DefenseOutcome.Proceed && !selfDec.ConsumeCactus && !selfDec.ConsumeSpellReflect, "SelfCast SelfBuff proceeds without consuming Cactus or Reflect");
+        }
+    }
+
+    private static void TestBountyAndMineFlags()
+    {
+        // P1-3: Bounty only on primary positive damage
+        Assert(EffectDefenseRules.ShouldTriggerBounty(5, 1), "Bounty triggers on primary damage=5 depth=1");
+        Assert(!EffectDefenseRules.ShouldTriggerBounty(0, 1), "Bounty blocked on 0 damage");
+        Assert(!EffectDefenseRules.ShouldTriggerBounty(-2, 1), "Bounty blocked on negative damage");
+        Assert(!EffectDefenseRules.ShouldTriggerBounty(5, 2), "Bounty blocked on secondary cascade depth=2");
+
+        // P0-3: Mine outcome bit flags are disjoint powers of 2
+        byte all = (byte)(MineOutcomeFlags.CLAMPED_MIDWALK | MineOutcomeFlags.BROKE_CACTUS | MineOutcomeFlags.BLOCKED_GHOST | MineOutcomeFlags.CONSUMED_SCAPEGOAT | MineOutcomeFlags.BLOCKED_PRESENT);
+        Assert(all == 31, "MineOutcomeFlags are 5 disjoint low bits (1|2|4|8|16 = 31)");
+    }
+
+    private static void TestDecisionTapeDeterminism()
+    {
+        var host = new DecisionTapeEngine();
+        host.BeginRecord();
+        int a = host.RecordOrReplayInt(delegate { return 42; });
+        short b = host.RecordOrReplayShort(delegate { return (short)7; });
+        bool c = host.RecordOrReplayBool(delegate { return true; });
+        List<int> d = host.RecordOrReplayIntList(delegate { return new List<int> { 3, 19, 25 }; });
+        var recorded = host.EndRecord();
+
+        Assert(a == 42 && b == 7 && c && d.Count == 3 && d[1] == 19, "Host records exact values");
+
+        var client = new DecisionTapeEngine();
+        client.BeginReplay(recorded);
+        // Simulate lagging NetVars on Client returning completely different values
+        int ca = client.RecordOrReplayInt(delegate { return 999; });
+        short cb = client.RecordOrReplayShort(delegate { return (short)0; });
+        bool cc = client.RecordOrReplayBool(delegate { return false; });
+        List<int> cd = client.RecordOrReplayIntList(delegate { return new List<int> { 1 }; });
+        client.EndReplay();
+
+        Assert(ca == 42 && cb == 7 && cc && cd.Count == 3 && cd[0] == 3 && cd[1] == 19 && cd[2] == 25,
+            "Client replays Host-recorded decisions identically despite lagging local state");
+    }
+}

@@ -146,7 +146,13 @@ namespace ItemForge
 
                 if (board != null)
                 {
-                    sb.AppendLine("BoardState: " + board.BoardState + " | Turn: " + board.CurTurnNum + " | CurPlayer: " + SafePlayerLabel(board.CurPlayer));
+                    sb.AppendLine(
+                        "BoardState: " + board.BoardState
+                        + " | Turn: " + board.CurTurnNum
+                        + " | CurPlayer: " + SafePlayerLabel(board.CurPlayer)
+                        + " | CurAction: " + board.CurActionType + "(" + board.CurSimpleActionType + ")"
+                        + " | Queued: " + board.QueuedActionsCount
+                    );
                 }
                 else
                 {
@@ -173,6 +179,9 @@ namespace ItemForge
                     + " | ExactDice=" + ExactDiceSession.Active
                     + " | BoardModesPrompt=" + BoardModesManager.HasActivePrompt
                     + " | ForgeInteraction=" + BoardNavigationHelper.IsForgeInteractionActive
+                    + " | AsyncFx=" + BoardNavigationHelper.ActiveAsyncEffects
+                    + " | Epoch=" + BoardNavigationHelper.TurnActionEpoch
+                    + " | HitDice=" + BoardNavigationHelper.HasHitDiceInEpoch(BoardNavigationHelper.TurnActionEpoch)
                     + " | InvActive=" + invOpen
                     + " | PopupVisible=" + popupOpen
                 );
@@ -191,6 +200,10 @@ namespace ItemForge
                             + " hp=" + p.LocalHealth
                             + " keys=" + p.Gold
                             + " trophies=" + p.GoalScore
+                            + " rolling=" + (p.IsRollingDice ? "1" : "0")
+                            + " usedItem=" + (p.HasUsedItem ? "1" : "0")
+                            + " steps=" + p.MoveStepsRemaining
+                            + " castLock=" + (BoardNavigationHelper.IsCastingLocked(p) ? "1" : "0")
                             + " inInter=" + p.IsInInteractionSession
                             + " node=" + SafeNodeLabel(p.CurrentNode)
                         );
@@ -224,7 +237,7 @@ namespace ItemForge
                     _sessionHeaderWritten = true;
                     string header = Environment.NewLine
                         + "-------- ItemForge Diagnostics Session " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
-                        + " (v1.2.9, Unity " + Application.unityVersion + ") --------"
+                        + " (v1.3.0, Unity " + Application.unityVersion + ") --------"
                         + Environment.NewLine;
                     File.AppendAllText(logPath, header, Encoding.UTF8);
                 }

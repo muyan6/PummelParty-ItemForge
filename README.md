@@ -1,4 +1,4 @@
-# Pummel Party — ItemForge Studio (`v1.2.9`)
+# Pummel Party — ItemForge Studio (`v1.3.0`)
 
 > 专为《揍击派对》（Pummel Party）打造的开源自定义道具工坊、游戏内 BepInEx/Harmony 插件引擎与桌面管理工具。
 
@@ -23,15 +23,18 @@
 ```text
 .
 ├── pummel_re/ItemForge/      # 游戏内 C# BepInEx/Harmony 插件源码与一键编译脚本
-│   ├── ItemForge.cs          # 核心引擎、70 种道具机制与 30 个 Harmony 补丁
-│   ├── ItemForge.BoardModes.cs # 大富翁买地收租 & 流动黑市扩展玩法
+│   ├── ItemForge.cs          # 核心引擎、70 种道具机制与 33 个 Harmony 补丁
+│   ├── ItemForge.Core.cs     # 零 Unity 依赖纯逻辑核心（回合状态机 / 23 状态目录 / 7 层防御管线 / 决策磁带）
+│   ├── ItemForge.Authority.cs # 房主权威预解析计划（HostExecPlanPacket）与统一防御适配层
+│   ├── ItemForge.Core.Tests.cs # 98 项纯逻辑无头单测套件（纳入每次构建门禁）
+│   ├── ItemForge.BoardModes.cs # 大富翁买地收租 & 流动黑市扩展玩法（房主权威发牌）
 │   ├── ItemForge.Models.cs   # 程序化 Low-Poly 3D 模型库与 .obj 加载器
 │   ├── ItemForge.NetExtensions.cs # 联机扩展协议与分片同步
 │   ├── ItemForge.Vault.cs    # 内置资产金库与字符串加密运行时
 │   ├── ForgeObfuscator.cs    # 构建期 Mono.Cecil 资产打包与加固工具
 │   ├── GenIcons.cs           # 48 张默认道具图标生成器
-│   ├── Build-ItemForge.ps1   # C# 插件构建与静态/加固/IL契约校验门禁
-│   ├── Verify-ItemForgeContracts.ps1 # 30 个 Harmony 补丁与原生 IL 契约验证门禁
+│   ├── Build-ItemForge.ps1   # C# 插件构建与静态/无头单测/加固/IL契约校验门禁
+│   ├── Verify-ItemForgeContracts.ps1 # 33 个 Harmony 补丁、19 项枚举常量与原生 IL 契约验证门禁
 │   ├── items.json            # 48 件内置道具默认定义
 │   └── config.json           # 插件默认配置
 ├── item-manager/             # 可视化道具工坊（Web + Windows WebView2 桌面端）

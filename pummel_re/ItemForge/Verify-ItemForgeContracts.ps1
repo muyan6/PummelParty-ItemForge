@@ -220,12 +220,61 @@ try {
         $errors.Add("Direct GameManager.GetItemFromItemIndex() call found in ItemForge.cs (no bounds check in game DLL; use ItemForgePlugin.SafeGetItemDetails).")
     }
 
+    # 6. Verify EVERY TurnControlState.STATE_* constant in ItemForge.Core.cs matches BoardPlayerState in Assembly-CSharp.dll
+    $corePath = Join-Path $SourceDir 'ItemForge.Core.cs'
+    $bpStateType = $gameTypes['BoardPlayerState']
+    if ((Test-Path -LiteralPath $corePath) -and $bpStateType) {
+        $bpStateMap = @{}
+        foreach ($f in $bpStateType.Fields) {
+            if ($f.HasConstant) { $bpStateMap[$f.Name] = [int]$f.Constant }
+        }
+        $constToEnum = @{
+            'STATE_IDLE'                      = 'Idle'
+            'STATE_GET_TURN_INPUT'            = 'GetTurnInput'
+            'STATE_MOVING'                    = 'Moving'
+            'STATE_WAITING_INTERSECTION'      = 'WaitingIntersection'
+            'STATE_MOVE_OFFSET'               = 'MoveOffset'
+            'STATE_MOVE_ARC'                  = 'MoveArc'
+            'STATE_VIEWING_MAP'               = 'ViewingMap'
+            'STATE_ITEM_EQUIPPED'             = 'ItemEquipped'
+            'STATE_ITEM_USING'                = 'ItemUsing'
+            'STATE_MAKING_INTERACTION_CHOICE' = 'MakingInteractionChoice'
+            'STATE_INTERACTING'               = 'Interacting'
+            'STATE_COMPLETED_INTERACTION'     = 'CompletedInteraction'
+            'STATE_COMPLETED_DIRECTION'       = 'CompletedDirectionChoice'
+            'STATE_DYING'                     = 'Dying'
+            'STATE_DEAD'                      = 'Dead'
+            'STATE_INVENTORY_OPEN'            = 'InventoryOpen'
+            'STATE_RAGDOLLING'                = 'Ragdolling'
+            'STATE_MOVE_TELEPORT'             = 'MoveTeleport'
+            'STATE_MOVE_JUMP'                 = 'MoveJump'
+        }
+        $coreSrc = Get-Content -LiteralPath $corePath -Raw -Encoding UTF8
+        foreach ($kv in $constToEnum.GetEnumerator()) {
+            $cName = $kv.Key
+            $eName = $kv.Value
+            if (-not $bpStateMap.ContainsKey($eName)) {
+                $errors.Add("BoardPlayerState.$eName missing in Assembly-CSharp.dll.")
+                continue
+            }
+            if ($coreSrc -match "internal const int $cName\s*=\s*(\d+)\s*;") {
+                $actualVal = [int]$Matches[1]
+                $expectedVal = $bpStateMap[$eName]
+                if ($actualVal -ne $expectedVal) {
+                    $errors.Add("ItemForge.Core.cs $cName = $actualVal does NOT match Assembly-CSharp BoardPlayerState.$eName = $expectedVal.")
+                }
+            } else {
+                $errors.Add("ItemForge.Core.cs missing expected constant '$cName' for BoardPlayerState.$eName.")
+            }
+        }
+    }
+
     if ($errors.Count -gt 0) {
         Write-Error ("`n[ContractGate] FAILED with $($errors.Count) error(s):`n - " + ($errors -join "`n - "))
         exit 1
     }
 
-    Write-Host "[ContractGate] PASSED: $($builtPatchTypes.Count) Harmony patches (all exact param/type matches & registered), all reflection lookups, JSON DTO preservation, and IsRollingDice invariants verified against Assembly-CSharp.dll."
+    Write-Host "[ContractGate] PASSED: $($builtPatchTypes.Count) Harmony patches (all exact param/type matches & registered), all reflection lookups, BoardPlayerState enum constants, JSON DTO preservation, and IsRollingDice invariants verified against Assembly-CSharp.dll."
 }
 finally {
     $gameAsm.Dispose()

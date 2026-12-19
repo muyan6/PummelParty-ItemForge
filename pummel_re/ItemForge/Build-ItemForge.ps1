@@ -138,15 +138,65 @@ if ($mainSrc -match 'TrySafeUnstuck[\s\S]{0,4000}board\.EndInteractionSession\('
 if ($mainSrc -notmatch 'internal static void Cancel\(bool restoreTurn\)[\s\S]{0,1400}SimpleBoardAction\.CloseInventory') {
     throw '[StaticGate] ForgeAimSession.Cancel must queue SimpleBoardAction.CloseInventory in multiplayer'
 }
+if ($mainSrc -notmatch 'private static IEnumerator CoRestoreTurnOnly[\s\S]{0,1600}CurActionType != BoardActionType\.NoAction') {
+    throw '[StaticGate] CoRestoreTurnOnly must wait for active BoardAction/QueuedActionsCount before checking CanRestoreTurnInput'
+}
+if ($mainSrc -notmatch 'private static IEnumerator CoFinishAiItem[\s\S]{0,1400}CurActionType != BoardActionType\.NoAction') {
+    throw '[StaticGate] CoFinishAiItem must wait for active BoardAction/QueuedActionsCount before checking CanRestoreTurnInput'
+}
+if ($mainSrc -notmatch 'internal static IEnumerator CoRecoverDeadTurnOwner[\s\S]{0,2500}CurActionType != BoardActionType\.NoAction[\s\S]{0,3500}SimpleBoardAction\.RollDiceMovement') {
+    throw '[StaticGate] CoRecoverDeadTurnOwner must wait for ActionKillPlayer/StartRespawn and fall back to RollDiceMovement for pre-roll graveyard revives'
+}
+if ($mainSrc -notmatch 'internal void TrySafeUnstuck[\s\S]{0,8000}BroadcastHostUnstuck') {
+    throw '[StaticGate] TrySafeUnstuck must broadcast MSG_HOST_UNSTUCK_SYNC to rescue stuck multiplayer clients'
+}
+if ($mainSrc -notmatch 'class Patch_BoardPlayer_RevivePlayer[\s\S]{0,1800}prev == BoardPlayerState\.Idle[\s\S]{0,900}BoardPlayerState\.GetTurnInput') {
+    throw '[StaticGate] Patch_BoardPlayer_RevivePlayer must heal pre-roll CurPlayer preKillState=Idle -> GetTurnInput'
+}
+if ($mainSrc -notmatch 'typeof\(Patch_GameBoardController_LoadBoardToRejoinGame\)' -or $mainSrc -notmatch 'typeof\(Patch_GameBoardController_RPCNotifyHostOfSuccessfulReconnect\)') {
+    throw '[StaticGate] Reconnect sync patches (LoadBoardToRejoinGame & RPCNotifyHostOfSuccessfulReconnect) must be registered'
+}
+if ($mainSrc -notmatch 'internal static IEnumerator CoHitchhikePull[\s\S]{0,4500}RestoreTurnControlFull') {
+    throw '[StaticGate] CoHitchhikePull must restore GetTurnInput if hitcher/driver/bystander CurPlayer was knocked to Idle'
+}
+if ($mainSrc -notmatch 'EffectDefenseHelper\.ApplyDefense\(') {
+    throw '[StaticGate] ItemForge effects and mines must route through unified EffectDefenseHelper.ApplyDefense'
+}
+if ($mainSrc -notmatch 'ForgeDecisionTape\.BuildHostPlan\(') {
+    throw '[StaticGate] Host cast pipeline must pre-resolve HostExecPlanPacket via ForgeDecisionTape.BuildHostPlan'
+}
+if ($mainSrc -notmatch 'typeof\(Patch_BoardPlayer_StartRespawn\)') {
+    throw '[StaticGate] Patch_BoardPlayer_StartRespawn must be registered to track graveyard respawn coroutines and prevent Step 5 races'
+}
+if ($mainSrc -notmatch 'internal static void Detonate\([\s\S]{0,2200}EffectDefenseHelper\.ApplyDefense\(') {
+    throw '[StaticGate] TrojanItemManager.Detonate must route through unified EffectDefenseHelper.ApplyDefense'
+}
+if ($mainSrc -notmatch 'private static IEnumerator CoFocus\([\s\S]{0,1400}CurActionType == BoardActionType\.NoAction[\s\S]{0,600}IsRespawning\(') {
+    throw '[StaticGate] BoardCameraDirector.CoFocus must not hijack camera during active BoardAction or player death/respawn'
+}
 $boardModesSrc = Get-Content (Join-Path $scriptDir 'ItemForge.BoardModes.cs') -Raw -Encoding UTF8
 if ($boardModesSrc -notmatch 'int goldBeforeRent\s*=\s*cur\.Gold') {
     throw '[StaticGate] BoardModesManager must snapshot goldBeforeRent before RemoveGold to prevent Host/Guest buyout desync'
+}
+if ($boardModesSrc -notmatch 'PromptMode\.WaitingHost' -or $boardModesSrc -notmatch 'HandlePromptOpenFromHost') {
+    throw '[StaticGate] BoardModesManager must use Host-authoritative prompt gating (WaitingHost + HandlePromptOpenFromHost)'
 }
 $netExtSrc = Get-Content (Join-Path $scriptDir 'ItemForge.NetExtensions.cs') -Raw -Encoding UTF8
 if ($netExtSrc -notmatch 'Forge\.ApplyRuntimeDefsToItemList\(') {
     throw '[StaticGate] ForgeNetExtensions must sync host item names & descriptions into GameManager.ItemList'
 }
 Write-Host '[StaticGate] C# netcode & RNG invariants passed.'
+
+# 1.5. Headless pure-logic state machine & synergy matrix unit tests (zero Unity dependency)
+$testWorkDir = Join-Path $env:TEMP 'itemforge_unit_tests'
+if (Test-Path $testWorkDir) { Remove-Item -Recurse -Force $testWorkDir }
+New-Item -ItemType Directory -Path $testWorkDir -Force | Out-Null
+$testExe = Join-Path $testWorkDir 'ItemForgeCoreTests.exe'
+& $csc /nologo /utf8output /codepage:65001 /target:exe /optimize- "/out:$testExe" (Join-Path $scriptDir 'ItemForge.Core.cs') (Join-Path $scriptDir 'ItemForge.Core.Tests.cs')
+if ($LASTEXITCODE -ne 0) { throw "Headless unit test compile failed ($LASTEXITCODE)" }
+& $testExe
+if ($LASTEXITCODE -ne 0) { throw "Headless unit tests FAILED ($LASTEXITCODE)" }
+Remove-Item -Recurse -Force $testWorkDir -ErrorAction SilentlyContinue
 
 # 2. Build ForgeObfuscator tool in temp dir (used for pack-vault in all modes, and IL obfuscation in release mode)
 $workDir = Join-Path $env:TEMP 'itemforge_build_work'
@@ -188,6 +238,8 @@ $refs = @(
 ) | Where-Object { Test-Path $_ } | ForEach-Object { "/r:$_" }
 
 $sources = @(
+    (Join-Path $scriptDir 'ItemForge.Core.cs'),
+    (Join-Path $scriptDir 'ItemForge.Authority.cs'),
     (Join-Path $scriptDir 'ItemForge.cs'),
     (Join-Path $scriptDir 'ItemForge.NetExtensions.cs'),
     (Join-Path $scriptDir 'ItemForge.BoardModes.cs'),

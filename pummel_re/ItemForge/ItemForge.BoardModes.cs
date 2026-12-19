@@ -41,6 +41,11 @@ namespace ItemForge
         public int completedTurnEpoch = -1;
         public List<LandlordTileRecord> tiles = new List<LandlordTileRecord>();
         public RoamingShopSaveRecord shop = null;
+        public short rentPayerGid = -1;
+        public short rentOwnerGid = -1;
+        public string rentOwnerName = "";
+        public int rentTileLevel = 0;
+        public int rentPaid = 0;
     }
 
     /// <summary>
@@ -67,7 +72,8 @@ namespace ItemForge
             LandlordBuy = 1,
             LandlordUpgrade = 2,
             LandlordBuyout = 3,
-            RoamingShop = 4
+            RoamingShop = 4,
+            WaitingHost = 5
         }
 
         // 运行态开关（房主读本地 Cfg，客机以房主同步包为准）
@@ -88,6 +94,7 @@ namespace ItemForge
         private static Transform _shopCrystal;
 
         private static readonly System.Reflection.FieldInfo F_BoardCurrentAction = HarmonyLib.AccessTools.Field(typeof(GameBoardController), "currentAction");
+        private static readonly System.Reflection.FieldInfo F_BoardWeaponNodes = HarmonyLib.AccessTools.Field(typeof(GameBoardController), "weaponNodes");
 
         // EndTurn 无死锁暂停门控与交互弹窗状态
         private static int _completedTurnEpoch = -1;
@@ -205,6 +212,13 @@ namespace ItemForge
                 {
                     for (int i = 0; i < board.GoalNode.Length; i++)
                         if (board.GoalNode[i] == node) return true;
+                }
+                // P2-1: 同时检查原版武器库节点数组 weaponNodes，防止黑市/买地与武器库箱重叠
+                var weaponNodes = F_BoardWeaponNodes != null ? F_BoardWeaponNodes.GetValue(board) as BoardNode[] : null;
+                if (weaponNodes != null)
+                {
+                    for (int i = 0; i < weaponNodes.Length; i++)
+                        if (weaponNodes[i] == node) return true;
                 }
             }
             catch { }
@@ -534,11 +548,83 @@ namespace ItemForge
             NativeAssetVault.ShowBanner("流动黑市开张! 棋盘已刷新神秘摊位（上架 " + ShopStocks.Count + " 件道具）", LargeTextType.Neutral, 2.5f);
         }
 
-        // ============================ EndTurn 门控核心 ============================
+        // ============================ EndTurn 门控核心（P0-2: 房主独占决策，客机零 Gold 分叉） ============================
+        private static void PlayRentFeedback(BoardPlayer payer, short ownerGid, string ownerName, int tileLevel, int paid)
+        {
+            if (payer == null) return;
+            if (paid > 0)
+            {
+                var owner = TurnStatusManager.FindByGlobalId(ownerGid);
+                if (owner != null)
+                    NativeAssetVault.SpawnFlyingKeys(payer.MidPoint, owner.MidPoint, Mathf.Min(8, paid));
+                ChaosVisuals.PlayPitchedClip(payer.turnFailedClip, payer.MidPoint, 1.15f, 0.85f);
+                string ownerLabel = !string.IsNullOrEmpty(ownerName) ? ownerName : "地主";
+                string vName = payer.GamePlayer != null ? payer.GamePlayer.Name : "玩家";
+                NativeAssetVault.PopWorldText(payer, "交过路费 -" + paid + " 钥匙!", WorldTextType.Damage, 2.1f);
+                if (owner != null)
+                    NativeAssetVault.PopWorldText(owner, "收租 +" + paid + " 钥匙!", WorldTextType.GiveGold, 2.0f);
+                NativeAssetVault.ShowBanner("大富翁收租! " + vName + " 踩中 " + ownerLabel + " 的 Lv" + tileLevel + " 领地，缴纳 " + paid + " 钥匙!", LargeTextType.Neutral, 2.2f);
+            }
+            else
+            {
+                NativeAssetVault.PopWorldText(payer, "身无分文免交过路费!", WorldTextType.Static, 1.8f);
+            }
+        }
+
+        private static bool FinishHostNoPrompt(
+            GameBoardController board,
+            int epoch,
+            short rentPayerGid = -1,
+            short rentOwnerGid = -1,
+            string rentOwnerName = "",
+            int rentTileLevel = 0,
+            int rentPaid = 0)
+        {
+            _completedTurnEpoch = epoch;
+            if (ZP.Net.NetSystem.IsConnected)
+            {
+                // 联机下客机在结构 Eligible 节点统一进入 WaitingHost 等候房主裁决；房主广播同步并下发权威 ActionSimple(EndTurn) 确保全房锁步结束回合
+                BroadcastSync(board, epoch, rentPayerGid, rentOwnerGid, rentOwnerName, rentTileLevel, rentPaid);
+                if (board != null && board.CurPlayer != null)
+                    board.QueueAction(new ActionSimple(SimpleBoardAction.EndTurn));
+                return false;
+            }
+            return true;
+        }
+
+        private static void OpenPromptAndBroadcast(
+            GameBoardController board,
+            PromptMode mode,
+            BoardPlayer player,
+            BoardNode node,
+            float timeoutSec,
+            int rentPaid,
+            short rentOwnerGid = -1,
+            string rentOwnerName = "",
+            int rentTileLevel = 0)
+        {
+            OpenPrompt(mode, player, node, timeoutSec, rentPaid);
+            if (ZP.Net.NetSystem.IsServer && ZP.Net.NetSystem.IsConnected && board != null && player != null && node != null)
+            {
+                ForgeNetSync.BroadcastBoardModesPromptOpen(board, new BoardModesPromptOpenPacket
+                {
+                    epoch = BoardNavigationHelper.TurnActionEpoch,
+                    playerGid = TurnStatusManager.KeyOf(player),
+                    nodeId = node.NodeID,
+                    mode = (int)mode,
+                    rentPaid = rentPaid,
+                    rentOwnerGid = rentOwnerGid,
+                    rentOwnerName = rentOwnerName ?? "",
+                    rentTileLevel = rentTileLevel,
+                    timeoutSec = timeoutSec
+                });
+            }
+        }
+
         /// <summary>
         /// 在 GameBoardController.EndTurn() 前介入：
         /// - 返回 true：允许原生 EndTurn 立即执行；
-        /// - 返回 false：暂停 EndTurn 等待本地人类玩家在黑市/买地卡片做出选择（或超时自动继续）。
+        /// - 返回 false：暂停 EndTurn 等待房主裁决或本地人类玩家做出选择（或超时自动继续）。
         /// </summary>
         internal static bool TryHandleBeforeEndTurn(GameBoardController board)
         {
@@ -555,8 +641,8 @@ namespace ItemForge
             if (TurnStatusManager.IsCurrentTurnSkipped(epoch)) return true;
             if (_completedTurnEpoch == epoch) return true;
 
-            // 联机防乱序死锁：若当前正在执行房主广播的 ActionSimple(EndTurn) 且本地仍在弹窗等待，
-            // 说明房主已权威完结该弹窗（仅 BoardModesSync RPC 晚到 1 帧），必须立即放行 EndTurn 防止客机吞掉回合结束！
+            // 联机防乱序死锁：仅当本地已处于弹窗/等待裁决态时，收到房主广播的权威 ActionSimple(EndTurn) 立即放行，
+            // 既防止吞掉回合结束，又不影响 ActionDoNodeEvent 首次触发的 ActionSimple(EndTurn) 正常进入买地/黑市判定！
             if (_promptMode != PromptMode.None)
             {
                 try
@@ -564,7 +650,7 @@ namespace ItemForge
                     var curAct = F_BoardCurrentAction != null ? F_BoardCurrentAction.GetValue(board) as ActionSimple : null;
                     if (curAct != null && curAct.SimpleAction == SimpleBoardAction.EndTurn)
                     {
-                        ForgeDiagnostics.Record("BoardModes", "Pass through authoritative ActionSimple(EndTurn) while prompt open epoch=" + epoch);
+                        ForgeDiagnostics.Record("BoardModes", "Pass through authoritative ActionSimple(EndTurn) while prompt=" + _promptMode + " epoch=" + epoch);
                         ClosePrompt();
                         _completedTurnEpoch = epoch;
                         return true;
@@ -578,128 +664,128 @@ namespace ItemForge
             bool isAi = cur.GamePlayer != null && cur.GamePlayer.IsAI;
             short curGid = TurnStatusManager.KeyOf(cur);
 
-            // 1. 优先判定流动黑市
-            if (RoamingShopActive && _shopNodeId >= 0 && node.NodeID == _shopNodeId && HasUnsoldStock())
+            bool onShopNode = RoamingShopActive && _shopNodeId >= 0 && node.NodeID == _shopNodeId && HasUnsoldStock();
+            bool onLandlordNode = !onShopNode && LandlordActive && IsEligibleLandlordNode(board, node);
+
+            if (!onShopNode && !onLandlordNode)
+            {
+                _completedTurnEpoch = epoch;
+                return true;
+            }
+
+            // P0-2: 联机客机绝不读本地滞后 cur.Gold 或本地计时器 cur.ForceTurnEnd 擅自决定放行或暂停 EndTurn！
+            // 仅 AI（全房确定性静态属性）双方同步放行；人类玩家在候选节点一律进入 WaitingHost 等房主权威裁决。
+            if (!ZP.Net.NetSystem.IsServer)
             {
                 if (isAi)
                 {
-                    if (ZP.Net.NetSystem.IsServer)
-                        ExecuteAiShopPurchase(board, cur);
+                    _completedTurnEpoch = epoch;
+                    return true;
+                }
+                OpenPrompt(PromptMode.WaitingHost, cur, node, 4.5f, 0);
+                return false;
+            }
+
+            // ================= 以下仅在房主/单机执行权威判定 =================
+
+            // 1. 优先判定流动黑市
+            if (onShopNode)
+            {
+                if (isAi)
+                {
+                    ExecuteAiShopPurchase(board, cur);
                     _completedTurnEpoch = epoch;
                     return true;
                 }
                 if (cur.ForceTurnEnd)
-                {
-                    _completedTurnEpoch = epoch;
-                    return true;
-                }
-                OpenPrompt(PromptMode.RoamingShop, cur, node, 12f, 0);
+                    return FinishHostNoPrompt(board, epoch);
+                OpenPromptAndBroadcast(board, PromptMode.RoamingShop, cur, node, 12f, 0);
                 return false;
             }
 
             // 2. 判定大富翁买地收租
-            if (LandlordActive && IsEligibleLandlordNode(board, node))
+            if (onLandlordNode)
             {
                 LandlordTileRecord tile;
                 Tiles.TryGetValue(node.NodeID, out tile);
 
                 if (tile != null)
                 {
-                    // 自己的领地 → 升级
-                    if (tile.ownerGlobalId == curGid)
+                    // 自己的领地 或 2v2 队友领地（P1-5: 队友同样免租且可帮团队升级）
+                    if (IsSameOwnerOrTeam(cur, tile.ownerGlobalId))
                     {
-                        if (tile.level >= 3 || cur.ForceTurnEnd)
-                        {
-                            _completedTurnEpoch = epoch;
-                            return true;
-                        }
-                        int upCost = UpgradeCostForLevel(tile.level);
-                        if (cur.Gold < upCost)
-                        {
-                            _completedTurnEpoch = epoch;
-                            return true;
-                        }
+                        bool isTeammate = tile.ownerGlobalId != curGid;
+                        if (isTeammate)
+                            NativeAssetVault.PopWorldText(cur, "队友领地 · 免过路费!", WorldTextType.Heal, 1.8f);
                         if (isAi)
                         {
-                            if (ZP.Net.NetSystem.IsServer && cur.Gold - upCost >= 10)
+                            int aiUpCost = UpgradeCostForLevel(tile.level);
+                            if (tile.level < 3 && !cur.ForceTurnEnd && cur.Gold - aiUpCost >= 10)
+                            {
                                 ServerApplyLandlordUpgrade(board, cur, tile);
+                                BroadcastSync(board, epoch);
+                            }
                             _completedTurnEpoch = epoch;
                             return true;
                         }
-                        OpenPrompt(PromptMode.LandlordUpgrade, cur, node, 10f, 0);
+                        if (tile.level >= 3 || cur.ForceTurnEnd)
+                            return FinishHostNoPrompt(board, epoch);
+                        int upCost = UpgradeCostForLevel(tile.level);
+                        if (cur.Gold < upCost)
+                            return FinishHostNoPrompt(board, epoch);
+                        OpenPromptAndBroadcast(board, PromptMode.LandlordUpgrade, cur, node, 10f, 0);
                         return false;
                     }
 
-                    // 2v2 队友领地 → 免租
-                    if (IsSameOwnerOrTeam(cur, tile.ownerGlobalId))
-                    {
-                        NativeAssetVault.PopWorldText(cur, "队友领地 · 免过路费!", WorldTextType.Heal, 1.8f);
-                        _completedTurnEpoch = epoch;
-                        return true;
-                    }
-
-                    // 对手领地 → 立刻扣过路费 + 可选强行收购（先快照扣租前钥匙数，防止房主侧 RemoveGold 后二次扣除导致房主/客机 canBuyout 失步！）
+                    // 对手领地 → 立刻扣过路费 + 可选强行收购（快照扣租前钥匙数 goldBeforeRent 保证房主判定精确）
                     int goldBeforeRent = cur.Gold;
                     int rent = RentForLevel(tile.level);
                     int paid = Mathf.Min(rent, Mathf.Max(0, goldBeforeRent));
                     if (paid > 0)
                     {
                         var owner = TurnStatusManager.FindByGlobalId(tile.ownerGlobalId);
-                        if (ZP.Net.NetSystem.IsServer)
-                        {
-                            cur.RemoveGold(paid, true, false);
-                            if (owner != null) owner.GiveGold(paid, true);
-                        }
-                        if (owner != null)
-                            NativeAssetVault.SpawnFlyingKeys(cur.MidPoint, owner.MidPoint, Mathf.Min(8, paid));
-                        ChaosVisuals.PlayPitchedClip(cur.turnFailedClip, cur.MidPoint, 1.15f, 0.85f);
-                        string ownerLabel = !string.IsNullOrEmpty(tile.ownerName) ? tile.ownerName : "地主";
-                        string vName = cur.GamePlayer != null ? cur.GamePlayer.Name : "玩家";
-                        NativeAssetVault.PopWorldText(cur, "交过路费 -" + paid + " 钥匙!", WorldTextType.Damage, 2.1f);
-                        if (owner != null)
-                            NativeAssetVault.PopWorldText(owner, "收租 +" + paid + " 钥匙!", WorldTextType.GiveGold, 2.0f);
-                        NativeAssetVault.ShowBanner("大富翁收租! " + vName + " 踩中 " + ownerLabel + " 的 Lv" + tile.level + " 领地，缴纳 " + paid + " 钥匙!", LargeTextType.Neutral, 2.2f);
+                        cur.RemoveGold(paid, true, false);
+                        if (owner != null) owner.GiveGold(paid, true);
                     }
-                    else
-                    {
-                        NativeAssetVault.PopWorldText(cur, "身无分文免交过路费!", WorldTextType.Static, 1.8f);
-                    }
+                    PlayRentFeedback(cur, tile.ownerGlobalId, tile.ownerName, tile.level, paid);
 
                     int remGold = Mathf.Max(0, goldBeforeRent - paid);
                     bool canBuyout = tile.level < 3 && remGold >= BuyoutCostForLevel(tile.level);
-                    if (canBuyout && !cur.ForceTurnEnd)
+                    if (isAi)
                     {
-                        if (isAi)
+                        if (canBuyout && !cur.ForceTurnEnd)
                         {
                             int boCost = BuyoutCostForLevel(tile.level);
-                            if (ZP.Net.NetSystem.IsServer && remGold - boCost >= 12)
+                            if (remGold - boCost >= 12)
                                 ServerApplyLandlordBuyout(board, cur, tile);
-                            _completedTurnEpoch = epoch;
-                            return true;
                         }
-                        OpenPrompt(PromptMode.LandlordBuyout, cur, node, 10f, paid);
+                        BroadcastSync(board, epoch, curGid, tile.ownerGlobalId, tile.ownerName, tile.level, paid);
+                        _completedTurnEpoch = epoch;
+                        return true;
+                    }
+                    if (canBuyout && !cur.ForceTurnEnd)
+                    {
+                        OpenPromptAndBroadcast(board, PromptMode.LandlordBuyout, cur, node, 10f, paid, tile.ownerGlobalId, tile.ownerName, tile.level);
                         return false;
                     }
-
-                    _completedTurnEpoch = epoch;
-                    return true;
+                    return FinishHostNoPrompt(board, epoch, curGid, tile.ownerGlobalId, tile.ownerName, tile.level, paid);
                 }
                 else
                 {
                     // 无主普通格 → 买地
-                    if (cur.Gold < BUY_COST || cur.ForceTurnEnd)
-                    {
-                        _completedTurnEpoch = epoch;
-                        return true;
-                    }
                     if (isAi)
                     {
-                        if (ZP.Net.NetSystem.IsServer && cur.Gold >= BUY_COST + 8)
+                        if (!cur.ForceTurnEnd && cur.Gold >= BUY_COST + 8)
+                        {
                             ServerApplyLandlordBuy(board, cur, node);
+                            BroadcastSync(board, epoch);
+                        }
                         _completedTurnEpoch = epoch;
                         return true;
                     }
-                    OpenPrompt(PromptMode.LandlordBuy, cur, node, 10f, 0);
+                    if (cur.ForceTurnEnd || cur.Gold < BUY_COST)
+                        return FinishHostNoPrompt(board, epoch);
+                    OpenPromptAndBroadcast(board, PromptMode.LandlordBuy, cur, node, 10f, 0);
                     return false;
                 }
             }
@@ -772,7 +858,8 @@ namespace ItemForge
         private static void ServerApplyLandlordUpgrade(GameBoardController board, BoardPlayer player, LandlordTileRecord tile)
         {
             if (!ZP.Net.NetSystem.IsServer || board == null || player == null || tile == null) return;
-            if (tile.level >= 3 || tile.ownerGlobalId != TurnStatusManager.KeyOf(player)) return;
+            // P1-5: 2v2 队友也可升级团队领地
+            if (tile.level >= 3 || !IsSameOwnerOrTeam(player, tile.ownerGlobalId)) return;
             int cost = UpgradeCostForLevel(tile.level);
             if (player.Gold < cost) return;
 
@@ -822,10 +909,49 @@ namespace ItemForge
             buyer.GiveItem((byte)stock.itemIndex, true, Vector3.zero);
             stock.sold = true;
 
+            // P0-4: 广播给客机补跑 GiveItem 以同步 ObtainedInventory 与 3D 接收特效/横幅
+            if (ZP.Net.NetSystem.IsConnected)
+            {
+                ForgeNetSync.BroadcastShopBuyVisual(board, new ShopBuyVisualPacket
+                {
+                    buyerGid = TurnStatusManager.KeyOf(buyer),
+                    itemIndex = stock.itemIndex,
+                    price = stock.price,
+                    itemName = stock.name ?? ""
+                });
+            }
+
             string bName = buyer.GamePlayer != null ? buyer.GamePlayer.Name : "玩家";
             ChaosVisuals.PlayPitchedClip(buyer.sfxCurrencyGain, buyer.MidPoint, 1.25f, 0.95f);
             NativeAssetVault.PopWorldText(buyer, "黑市购入【" + stock.name + "】!", WorldTextType.GiveGold, 2.2f);
             NativeAssetVault.ShowBanner(bName + " 在流动黑市花费 " + stock.price + " 钥匙买走了【" + stock.name + "】!", LargeTextType.Neutral, 2.2f);
+        }
+
+        internal static void HandleShopBuyVisualFromHost(ShopBuyVisualPacket pkt)
+        {
+            if (ZP.Net.NetSystem.IsServer || pkt == null) return;
+            var buyer = TurnStatusManager.FindByGlobalId(pkt.buyerGid);
+            if (buyer == null) return;
+            if (pkt.itemIndex >= 0 && pkt.itemIndex < 64)
+                buyer.GiveItem((byte)pkt.itemIndex, true, Vector3.zero);
+            string bName = buyer.GamePlayer != null ? buyer.GamePlayer.Name : "玩家";
+            string iName = !string.IsNullOrEmpty(pkt.itemName) ? pkt.itemName : "黑市道具";
+            ChaosVisuals.PlayPitchedClip(buyer.sfxCurrencyGain, buyer.MidPoint, 1.25f, 0.95f);
+            NativeAssetVault.PopWorldText(buyer, "黑市购入【" + iName + "】!", WorldTextType.GiveGold, 2.2f);
+            NativeAssetVault.ShowBanner(bName + " 在流动黑市花费 " + pkt.price + " 钥匙买走了【" + iName + "】!", LargeTextType.Neutral, 2.2f);
+        }
+
+        internal static void HandlePromptOpenFromHost(GameBoardController board, BoardModesPromptOpenPacket pkt)
+        {
+            if (ZP.Net.NetSystem.IsServer || board == null || pkt == null) return;
+            var actor = TurnStatusManager.FindByGlobalId(pkt.playerGid) ?? board.CurPlayer;
+            var node = FindNodeById(board, pkt.nodeId) ?? (actor != null ? actor.CurrentNode : null);
+            if (actor == null || node == null) return;
+            if (pkt.rentPaid > 0 && pkt.rentOwnerGid >= 0)
+                PlayRentFeedback(actor, pkt.rentOwnerGid, pkt.rentOwnerName, pkt.rentTileLevel, pkt.rentPaid);
+            PromptMode mode = (PromptMode)pkt.mode;
+            if (mode == PromptMode.None || mode == PromptMode.WaitingHost) return;
+            OpenPrompt(mode, actor, node, pkt.timeoutSec > 1f ? pkt.timeoutSec : 10f, pkt.rentPaid);
         }
 
         private static void SubmitLocalChoice(byte actionType, int param)
@@ -916,6 +1042,9 @@ namespace ItemForge
                 return;
             }
 
+            // WaitingHost 态仅等待房主裁决包或 ActionSimple(EndTurn)，不响应本地按键
+            if (_promptMode == PromptMode.WaitingHost) return;
+
             // 本地人类玩家快捷键支持（[1]/[2]/[3] 购买，[0]/[Esc]/[E] 跳过）
             bool isLocalOwner = _promptPlayer.GamePlayer != null && _promptPlayer.GamePlayer.IsLocalPlayer && !_promptPlayer.GamePlayer.IsAI;
             if (!isLocalOwner || _clientActionSent) return;
@@ -978,7 +1107,7 @@ namespace ItemForge
 
         internal static void DrawHUD()
         {
-            if (_promptMode == PromptMode.None || _promptPlayer == null) return;
+            if (_promptMode == PromptMode.None || _promptMode == PromptMode.WaitingHost || _promptPlayer == null) return;
             var curBoard = GameManager.Board;
             if (curBoard == null || curBoard.BoardState != GameBoardState.PlayTurns || curBoard.CurPlayer != _promptPlayer || _promptTurnEpoch != BoardNavigationHelper.TurnActionEpoch)
             {
@@ -1167,7 +1296,14 @@ namespace ItemForge
             }
         }
 
-        internal static void BroadcastSync(GameBoardController board, int completedEpoch)
+        internal static void BroadcastSync(
+            GameBoardController board,
+            int completedEpoch,
+            short rentPayerGid = -1,
+            short rentOwnerGid = -1,
+            string rentOwnerName = "",
+            int rentTileLevel = 0,
+            int rentPaid = 0)
         {
             if (board == null || !ZP.Net.NetSystem.IsServer) return;
             var pkt = new BoardModesSyncPacket
@@ -1176,7 +1312,12 @@ namespace ItemForge
                 roamingShopEnabled = RoamingShopActive,
                 completedTurnEpoch = completedEpoch,
                 tiles = ExportLandlordTiles(),
-                shop = ExportRoamingShop()
+                shop = ExportRoamingShop(),
+                rentPayerGid = rentPayerGid,
+                rentOwnerGid = rentOwnerGid,
+                rentOwnerName = rentOwnerName ?? "",
+                rentTileLevel = rentTileLevel,
+                rentPaid = rentPaid
             };
             string json = JsonConvert.SerializeObject(pkt, Formatting.None);
             ForgeNetSync.BroadcastBoardModesSync(board, json);
@@ -1192,6 +1333,11 @@ namespace ItemForge
                 _hasHostConfig = true;
                 _hostLandlordEnabled = pkt.landlordEnabled;
                 _hostRoamingShopEnabled = pkt.roamingShopEnabled;
+                if (pkt.rentPaid > 0 && pkt.rentPayerGid >= 0)
+                {
+                    var payer = TurnStatusManager.FindByGlobalId(pkt.rentPayerGid);
+                    PlayRentFeedback(payer, pkt.rentOwnerGid, pkt.rentOwnerName, pkt.rentTileLevel, pkt.rentPaid);
+                }
                 if (pkt.completedTurnEpoch >= 0)
                 {
                     _completedTurnEpoch = pkt.completedTurnEpoch;

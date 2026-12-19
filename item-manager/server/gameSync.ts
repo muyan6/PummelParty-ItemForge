@@ -203,32 +203,33 @@ async function detectDllVersionHint(dllPath: string): Promise<string> {
     }
     const dynamicV5 = ascii.match(/5\.\d+\.\d+/);
     if (dynamicV5 && dynamicV5[0] !== '5.0.0') {
-      return `v${dynamicV5[0]}（旧版，建议一键升级 v1.2.9）`;
+      return `v${dynamicV5[0]}（旧版，建议一键升级 v1.3.0）`;
     }
-    if (ascii.includes('5.0.0')) return 'v5.0.0（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('4.5.0')) return 'v4.5.0（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('4.4.0')) return 'v4.4.0（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('4.3.0')) return 'v4.3.0（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('4.2.0')) return 'v4.2.0（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('4.1.0')) return 'v4.1.0（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('4.0.0')) return 'v4.0.0（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('3.4.0')) return 'v3.4.0（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('3.3.0')) return 'v3.3.0（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('3.2.0')) return 'v3.2.0（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('3.1.0')) return 'v3.1.0（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('3.0.0')) return 'v3.0.0（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('2.0.0')) return 'v2.0.0（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('1.2.9')) return 'v1.2.9（全量联机收起道具栏卡死根治 + 30/30 Harmony 契约校验 + 70 效果与原生引擎全量加固）';
-    if (ascii.includes('1.2.8')) return 'v1.2.8（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('1.2.7')) return 'v1.2.7（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('1.2.6')) return 'v1.2.6（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('1.2.5')) return 'v1.2.5（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('1.2.4')) return 'v1.2.4（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('1.2.3')) return 'v1.2.3（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('1.2.2')) return 'v1.2.2（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('1.2.1')) return 'v1.2.1（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('1.2.0')) return 'v1.2.0（旧版，建议一键升级 v1.2.9）';
-    if (ascii.includes('1.1.0')) return 'v1.1.0（旧版，建议一键升级 v1.2.9）';
+    if (ascii.includes('5.0.0')) return 'v5.0.0（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('4.5.0')) return 'v4.5.0（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('4.4.0')) return 'v4.4.0（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('4.3.0')) return 'v4.3.0（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('4.2.0')) return 'v4.2.0（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('4.1.0')) return 'v4.1.0（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('4.0.0')) return 'v4.0.0（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('3.4.0')) return 'v3.4.0（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('3.3.0')) return 'v3.3.0（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('3.2.0')) return 'v3.2.0（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('3.1.0')) return 'v3.1.0（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('3.0.0')) return 'v3.0.0（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('2.0.0')) return 'v2.0.0（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('1.3.0')) return 'v1.3.0（底层状态机/房主权威/7层防御管线/墓地复活根治 + 33/33 Harmony 契约 + 98 项单测）';
+    if (ascii.includes('1.2.9')) return 'v1.2.9（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('1.2.8')) return 'v1.2.8（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('1.2.7')) return 'v1.2.7（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('1.2.6')) return 'v1.2.6（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('1.2.5')) return 'v1.2.5（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('1.2.4')) return 'v1.2.4（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('1.2.3')) return 'v1.2.3（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('1.2.2')) return 'v1.2.2（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('1.2.1')) return 'v1.2.1（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('1.2.0')) return 'v1.2.0（旧版，建议一键升级 v1.3.0）';
+    if (ascii.includes('1.1.0')) return 'v1.1.0（旧版，建议一键升级 v1.3.0）';
     return '已安装（未知版本）';
   } catch {
     return '未安装';

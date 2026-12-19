@@ -47,7 +47,8 @@ namespace ItemForge
     internal static class ForgeNetExtensions
     {
         private const int CHUNK_SIZE = 8192;
-        private static int _nextClientReqId = 1;
+        // 按进程启动时间戳高 15 位加盐，防止客机重连/重启后 reqId 从 2 重排撞上房主历史 ProcessedCastReqs 被静默丢弃
+        private static int _nextClientReqId = (((Environment.TickCount & 0x7FFF) + 1) << 16) | 1;
         private static readonly HashSet<long> ProcessedCastReqs = new HashSet<long>();
         private static int _lastSyncedHostHash = 0;
         private static float _lastBroadcastAt = -999f;

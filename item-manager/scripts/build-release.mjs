@@ -14,7 +14,7 @@ const payloadSrcDir = path.join(repoRoot, 'ItemForge-Pack', 'payload');
 const shellDir = path.join(managerRoot, 'desktop-shell');
 const webview2Dir = path.join(shellDir, 'webview2');
 const buildTmpDir = path.join(managerRoot, 'build-release');
-const version = '1.2.9';
+const version = '1.3.0';
 const releaseRepoBase = 'https://gitee.com/huasjj/pummel-toybox-release';
 const releaseRoot = path.join(repoRoot, 'release');
 const outDir = path.join(releaseRoot, `ItemForgeStudio-v${version}-win64`);
@@ -493,7 +493,7 @@ async function main() {
   }
   console.log('[gate] Staged installation directory verified: strictly 6 files, 0 plaintext web/icon/json assets.');
 
-  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.2.9_x64-setup.exe)
+  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.3.0_x64-setup.exe)
   const makensis = await resolveMakensis();
   const nsiScript = path.join(shellDir, 'installer.nsi');
   run(
@@ -520,10 +520,10 @@ async function main() {
     modVersion: version,
     releasedAt: new Date().toISOString().slice(0, 10),
     changelog: [
-      '彻底根治联机使用自定义道具后卡在「收起道具栏」无法掷骰：修复全 4 条回合恢复协程误判原生 IsRollingDice 导致放弃归还控制的核心 Bug，并补全开/关背包 UI 对称性、拒单收起与 CompletedInteraction 恢复白名单',
-      '修复 2 个因参数名与原生签名不匹配而未生效的 Harmony 补丁（HitDice(rolled_number) 与 ChooseDirection(direction)），同步解决精确骰/定步/双倍步数与岔路选择拦截失效问题',
-      '全量审阅 70 种效果底座与原生游戏引擎联动并修复 10+ 项隐患：修复 hp_swap 撞破仙人掌/礼盒护盾、多段连招与顺风车跨回合/切小游戏残留、倒走重复进出格、2 秒池检查破坏禁用项、背包 UI 异步空窗与安全越界防护，统一幽灵/仙人掌/反弹镜/转盘/钥匙雨/劫富济贫联动优先级',
-      '新增构建期 IL & Harmony 自动化契约校验门禁（Verify-ItemForgeContracts.ps1），强制核验全 30 个 Harmony 补丁签名与反射成员，防止隐蔽回归',
+      '底层架构大升级（覆盖全部 48 件内置道具、自定义连招与原版引擎）：抽离零 Unity 依赖的纯逻辑状态机 TurnControlState、23 种声明式状态目录 StatusCatalog 与统一 7 层防御管线 EffectDefenseRules，消除同类卡死与联动漏洞反复出现',
+      '彻底根治「客机用道具卡 E 关闭道具栏 + 脱困无效」及「木马假道具扣血致死进墓地空地无骰子无倒计时」：新增 Patch_BoardPlayer_StartRespawn 全程追踪墓地复活周期、补全房主联机脱困广播同步、修复 CoFocus 与 ActionKillPlayer 抢镜头并消除 5 秒复活竞态',
+      '联机防分叉全面收敛：引入房主前置权威决策计划包（HostExecPlanPacket）统一锁定随机/目标/槽位/替死偶结果；大富翁与黑市改为客机 WaitingHost 房主权威发牌；地雷与木马按 5 位权威掩码精准重放；补全双端 GiveItem 与重连全量同步（LoadBoardToRejoinGame / RPCNotifyHostOfSuccessfulReconnect）',
+      '同步修复搭便车/倒车魔咒/时停白拆延时炸弹/灵魂绑定双向解绑/2v2 队友协同/贝壳游戏移宝箱等 18 项深层联动缺陷，新增 98 项无头 C# 单测与 33/33 Harmony + 19 项 BoardPlayerState 枚举自动契约门禁',
     ],
     appDownloadUrl: `${releaseRepoBase}/releases/download/v${version}/ItemForgeStudio_${version}_x64-setup.exe`,
     appSha256: setupHash,
