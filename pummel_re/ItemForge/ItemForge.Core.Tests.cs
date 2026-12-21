@@ -144,6 +144,23 @@ internal static class ItemForgeCoreTestRunner
         Assert(TurnControlState.STATE_MOVE_JUMP == 18, "STATE_MOVE_JUMP == 18");
         Assert(tc.IsTransientNativeState(TurnControlState.STATE_MOVE_OFFSET), "MoveOffset(4) is transient");
         Assert(!tc.IsTransientNativeState(TurnControlState.STATE_VIEWING_MAP), "ViewingMap(6) is NOT transient");
+
+        // DoubleTime (Modifier_BoardDoubleTime) compatibility: sandbox speed override MUST NEVER touch Time.timeScale
+        // outside active F8 sandbox on an active board (prevents 2x sped-up minigames & cross-match timescale leaks)
+        Assert(TurnControlState.ResolveSandboxTimeScaleOverride(false, true, false, 2f, 1f) < 0f, "Inactive sandbox never overrides Time.timeScale on board");
+        Assert(TurnControlState.ResolveSandboxTimeScaleOverride(false, false, true, 2f, 1f) < 0f, "Inactive sandbox never overrides Time.timeScale in minigame");
+        Assert(TurnControlState.ResolveSandboxTimeScaleOverride(true, true, true, 2f, 1f) < 0f, "Active sandbox never overrides Time.timeScale inside minigame");
+        Assert(TurnControlState.ResolveSandboxTimeScaleOverride(true, false, false, 2f, 1f) < 0f, "Active sandbox never overrides Time.timeScale outside active board");
+        Assert(TurnControlState.ResolveSandboxTimeScaleOverride(true, true, false, 2f, 0f) < 0f, "Paused game (timeScale=0) is never overridden");
+        Assert(TurnControlState.ResolveSandboxTimeScaleOverride(true, true, false, 1f, 2f) < 0f, "Sandbox 1x never interferes with vanilla DoubleTime 2x");
+        Assert(Math.Abs(TurnControlState.ResolveSandboxTimeScaleOverride(true, true, false, 4f, 2f) - 4f) < 0.001f, "Active sandbox 4x applies on active board");
+        Assert(TurnControlState.ResolveSandboxTimeScaleOverride(true, true, false, 2f, 2f) < 0f, "Already-matching timescale requires no redundant write");
+
+        // Real-time delay scaling under DoubleTime stays clamped in [1x, 2x]
+        Assert(Math.Abs(TurnControlState.ComputeScaledRealDelay(1.8f, 1f) - 1.8f) < 0.001f, "ScaledRealDelay at 1x stays 1.8s");
+        Assert(Math.Abs(TurnControlState.ComputeScaledRealDelay(1.8f, 2f) - 0.9f) < 0.001f, "ScaledRealDelay at 2x DoubleTime becomes 0.9s");
+        Assert(Math.Abs(TurnControlState.ComputeScaledRealDelay(1.8f, 0f) - 1.8f) < 0.001f, "ScaledRealDelay when paused clamps to 1x");
+        Assert(Math.Abs(TurnControlState.ComputeScaledRealDelay(1.8f, 4f) - 0.9f) < 0.001f, "ScaledRealDelay at 4x clamps at 2x");
     }
 
     private static void TestStatusCatalogInvariants()

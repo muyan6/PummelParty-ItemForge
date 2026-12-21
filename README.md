@@ -1,4 +1,4 @@
-# Pummel Party — ItemForge Studio (`v1.3.0`)
+# Pummel Party — ItemForge Studio (`v1.3.1`)
 
 > 专为《揍击派对》（Pummel Party）打造的开源自定义道具工坊、游戏内 BepInEx/Harmony 插件引擎与桌面管理工具。
 
@@ -26,7 +26,7 @@
 │   ├── ItemForge.cs          # 核心引擎、70 种道具机制与 33 个 Harmony 补丁
 │   ├── ItemForge.Core.cs     # 零 Unity 依赖纯逻辑核心（回合状态机 / 23 状态目录 / 7 层防御管线 / 决策磁带）
 │   ├── ItemForge.Authority.cs # 房主权威预解析计划（HostExecPlanPacket）与统一防御适配层
-│   ├── ItemForge.Core.Tests.cs # 98 项纯逻辑无头单测套件（纳入每次构建门禁）
+│   ├── ItemForge.Core.Tests.cs # 110 项纯逻辑无头单测套件（纳入每次构建门禁）
 │   ├── ItemForge.BoardModes.cs # 大富翁买地收租 & 流动黑市扩展玩法（房主权威发牌）
 │   ├── ItemForge.Models.cs   # 程序化 Low-Poly 3D 模型库与 .obj 加载器
 │   ├── ItemForge.NetExtensions.cs # 联机扩展协议与分片同步

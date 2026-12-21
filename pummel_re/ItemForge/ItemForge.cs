@@ -10,8 +10,8 @@ using Newtonsoft.Json;
 using TMPro;
 using UnityEngine;
 
-[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("ItemForge v1.3.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.1.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("ItemForge v1.3.1")]
 
 namespace ItemForge
 {
@@ -126,7 +126,7 @@ namespace ItemForge
     internal static class ForgeNetSync
     {
         internal const ushort MAGIC_EVENT_TYPE = 0xF09E;
-        internal const int PROTOCOL_VERSION = 10300; // v1.3.0
+        internal const int PROTOCOL_VERSION = 10301; // v1.3.1
         private const byte MSG_CLIENT_CAST_REQ = 1;
         private const byte MSG_HOST_EXEC_SYNC = 2;
         private const byte MSG_EXACT_DICE_REQ = 3;
@@ -947,7 +947,8 @@ namespace ItemForge
                 if (shake > 0f) board.Camera.AddShake(shake);
             }
 
-            yield return new WaitForSecondsRealtime(Mathf.Max(0.4f, holdSec));
+            float scaledHold = TurnControlState.ComputeScaledRealDelay(Mathf.Max(0.4f, holdSec), Time.timeScale);
+            yield return new WaitForSecondsRealtime(Mathf.Max(0.3f, scaledHold));
 
             // N5: 仅在仍为同一玩家回合、无原生棋盘动作排队/死亡复活、未切进 ViewingMap / 原生交互弹窗、且无瞄准/异步演出时归位镜头
             if (!ForgeAimSession.Active && !BoardNavigationHelper.IsBusy(returnTo) && returnTo != null && board != null && board.Camera != null
@@ -2525,7 +2526,8 @@ namespace ItemForge
             {
                 ForgeRand.EndSeed();
             }
-            float restoreDelay = mode == AimMode.SelfCast ? 0.35f : (owner.GamePlayer != null && owner.GamePlayer.IsAI ? 0.75f : 1.35f);
+            float baseRestoreDelay = mode == AimMode.SelfCast ? 0.35f : (owner.GamePlayer != null && owner.GamePlayer.IsAI ? 0.75f : 1.35f);
+            float restoreDelay = TurnControlState.ComputeScaledRealDelay(baseRestoreDelay, Time.timeScale);
             ItemForgePlugin.RunFX(CoRestoreTurnOnly(owner, restoreDelay));
         }
 
@@ -2829,7 +2831,7 @@ namespace ItemForge
     }
 
     // ============================ 插件入口 ============================
-    [BepInPlugin("yg.pummel.itemforge", "Pummel Party Item Forge", "1.3.0")]
+    [BepInPlugin("yg.pummel.itemforge", "Pummel Party Item Forge", "1.3.1")]
     public class ItemForgePlugin : BaseUnityPlugin
     {
         internal static ItemForgePlugin Instance;
@@ -2864,7 +2866,8 @@ namespace ItemForge
         {
             try
             {
-                if (GameManager.Board != null && GameManager.partyGameMode == PartyGameMode.BoardGame &&
+                var board = GameManager.Board;
+                if (IsActiveBoardMode(board) && GameManager.Minigame == null &&
                     BoardModifier.IsBoardModifierActive(BoardModifierID.DoubleTime))
                     return 2f;
             }
@@ -2890,19 +2893,23 @@ namespace ItemForge
             return !p.HasUsedItem;
         }
 
-        internal void EndSandboxSession()
+        internal void EndSandboxSession(bool restoreBoardScale = true)
         {
+            bool hadOverride = _sandboxSessionActive && Mathf.Abs(_gameSpeed - 1f) > 0.01f;
             _sandboxSessionActive = false;
             _unlimitedItems = false;
             ImmortalDummies = false;
-            float baseScale = GetDefaultBoardTimeScale();
-            _gameSpeed = baseScale;
-            Time.timeScale = baseScale;
+            // _gameSpeed 仅代表 F8 单机沙盒手动倍速，严禁写入 DoubleTime 的 2x 导致小游戏/跨局永久 2 倍速鬼畜！
+            _gameSpeed = 1f;
+            if (hadOverride && Time.timeScale > 0.01f)
+            {
+                Time.timeScale = restoreBoardScale ? GetDefaultBoardTimeScale() : 1f;
+            }
         }
 
         private void OnDisable()
         {
-            EndSandboxSession();
+            EndSandboxSession(false);
             TurnStatusManager.ResetEntireMatch();
             ItemIcons.Clear();
         }
@@ -3003,7 +3010,7 @@ namespace ItemForge
                     Log.LogError("[ItemForge] Harmony 挂钩失败 " + patchTypes[i].Name + ": " + pe);
                 }
             }
-            Log.LogInfo("[ItemForge] v1.3.0 就绪（Harmony " + patchedOk + "/" + patchTypes.Length + " | 70种效果底座 + 复合积木 + 48件道具 + 大富翁买地/流动黑市）");
+            Log.LogInfo("[ItemForge] v1.3.1 就绪（Harmony " + patchedOk + "/" + patchTypes.Length + " | 70种效果底座 + 复合积木 + 48件道具 + 大富翁买地/流动黑市）");
         }
 
         internal static void RunFX(IEnumerator routine)
@@ -3026,7 +3033,7 @@ namespace ItemForge
         {
             if (!Cfg.banner) return;
             Log.LogInfo("==================================================");
-            Log.LogInfo("  Pummel Party Item Forge v1.3.0   by " + Cfg.author);
+            Log.LogInfo("  Pummel Party Item Forge v1.3.1   by " + Cfg.author);
             Log.LogInfo("  70种效果底座 + 复合积木连招 + 48件内置道具 + 可选扩展玩法");
             if (!string.IsNullOrEmpty(Cfg.communityText))
                 Log.LogInfo("  " + Cfg.communityText);
@@ -3095,8 +3102,16 @@ namespace ItemForge
             ForgeAimSession.Tick(Time.unscaledDeltaTime);
             ExactDiceSession.Tick();
 
-            if (Mathf.Abs(_gameSpeed - 1f) > 0.01f && Time.timeScale > 0.01f && Mathf.Abs(Time.timeScale - _gameSpeed) > 0.05f)
-                Time.timeScale = _gameSpeed;
+            bool inMinigame = GameManager.Minigame != null || (curBoard != null && curBoard.BoardState == GameBoardState.Minigame);
+            float desiredOverride = TurnControlState.ResolveSandboxTimeScaleOverride(
+                _sandboxSessionActive,
+                IsActiveBoardMode(curBoard),
+                inMinigame,
+                _gameSpeed,
+                Time.timeScale
+            );
+            if (desiredOverride > 0f)
+                Time.timeScale = desiredOverride;
 
             if (IsUnlimitedActive())
             {
@@ -3111,9 +3126,11 @@ namespace ItemForge
                 Cursor.lockState = CursorLockMode.None;
             }
 
-            TurnStatusManager.TickVisuals(Time.deltaTime);
-            BoardMineManager.Tick(Time.deltaTime);
-            BoardModesManager.Tick(Time.deltaTime);
+            // 视觉装饰旋转/漂浮使用非缩放帧时间（暂停时归零），避免原版 DoubleTime(2x) 下状态/地雷/黑市模型高频鬼畜抖动
+            float visualDt = Time.timeScale > 0.01f ? Mathf.Min(Time.unscaledDeltaTime, 0.05f) : 0f;
+            TurnStatusManager.TickVisuals(visualDt);
+            BoardMineManager.Tick(visualDt);
+            BoardModesManager.Tick(visualDt);
 
             if (Time.unscaledTime < _nextPoolCheck) return;
             _nextPoolCheck = Time.unscaledTime + 2f;
@@ -3165,17 +3182,17 @@ namespace ItemForge
             if (!_showSandbox)
             {
                 // P2-01 + 公开发版收口：默认不向普通玩家暴露 F8 沙盒提示；仅前 5 秒显示轻量就绪与安全脱困提示
-                if (Time.unscaledTime - _boardActiveSince < 5f || Mathf.Abs(_gameSpeed - 1f) > 0.01f)
+                if (Time.unscaledTime - _boardActiveSince < 5f || (_sandboxSessionActive && Mathf.Abs(_gameSpeed - 1f) > 0.01f))
                 {
                     string hud = CanOpenSandbox(board)
-                        ? ("ItemForge v1.3.0 · [F8] 单机沙盒 (倍速:" + _gameSpeed + "x)")
-                        : "ItemForge v1.3.0 已就绪 · 脱困 [Ctrl+Shift+F9]";
+                        ? ("ItemForge v1.3.1 · [F8] 单机沙盒 (倍速:" + _gameSpeed + "x)")
+                        : "ItemForge v1.3.1 已就绪 · 脱困 [Ctrl+Shift+F9]";
                     GUI.Box(new Rect(Screen.width * 0.5f - 175f, 8f, 350f, 24f), hud);
                 }
                 return;
             }
 
-            _winRect = GUI.Window(902026, _winRect, DrawSandboxWindow, "ItemForge v1.3.0 单机测试沙盒 [F8 隐藏]");
+            _winRect = GUI.Window(902026, _winRect, DrawSandboxWindow, "ItemForge v1.3.1 单机测试沙盒 [F8 隐藏]");
         }
 
         private void DrawSandboxWindow(int winId)
@@ -3235,8 +3252,8 @@ namespace ItemForge
             }
             if (GUILayout.Button("解除卡死", GUILayout.Height(26f)))
             {
-                float baseScale = GetDefaultBoardTimeScale();
-                _gameSpeed = baseScale; Time.timeScale = baseScale;
+                _gameSpeed = 1f;
+                if (Time.timeScale > 0.01f) Time.timeScale = GetDefaultBoardTimeScale();
                 BoardNavigationHelper.ResetAsyncState();
                 ForgeAimSession.Cancel(true);
                 ExactDiceSession.Close();
@@ -3407,9 +3424,9 @@ namespace ItemForge
                     prevState == BoardPlayerState.CompletedDirectionChoice || prevState == BoardPlayerState.MoveArc ||
                     prevState == BoardPlayerState.MoveJump || prevState == BoardPlayerState.MoveTeleport;
 
-                float baseScale = GetDefaultBoardTimeScale();
-                _gameSpeed = baseScale;
-                Time.timeScale = baseScale;
+                _gameSpeed = 1f;
+                if (IsActiveBoardMode(board) && GameManager.Minigame == null && Time.timeScale > 0.01f)
+                    Time.timeScale = GetDefaultBoardTimeScale();
                 ForgeAimSession.Cancel(false);
                 ForgeAimSession.CancelClientCastFallback();
                 ExactDiceSession.Close();
@@ -3640,9 +3657,9 @@ namespace ItemForge
             try
             {
                 ForgeDiagnostics.DumpFreezeSnapshot(board, "HostUnstuckSync_mode" + mode);
-                float baseScale = GetDefaultBoardTimeScale();
-                _gameSpeed = baseScale;
-                Time.timeScale = baseScale;
+                _gameSpeed = 1f;
+                if (IsActiveBoardMode(board) && GameManager.Minigame == null && Time.timeScale > 0.01f)
+                    Time.timeScale = GetDefaultBoardTimeScale();
 
                 ForgeAimSession.Cancel(false);
                 ForgeAimSession.CancelClientCastFallback();
@@ -7254,7 +7271,7 @@ namespace ItemForge
                 TurnStatusManager.ResetEntireMatch();
                 BoardNavigationHelper.ResetAsyncState();
                 ForgeAimSession.CancelClientCastFallback();
-                if (ItemForgePlugin.Instance != null) ItemForgePlugin.Instance.EndSandboxSession();
+                if (ItemForgePlugin.Instance != null) ItemForgePlugin.Instance.EndSandboxSession(false);
             }
             catch (Exception e) { ItemForgePlugin.Log.LogWarning("[ItemForge] FinishGame hook: " + e.Message); }
         }
@@ -7271,7 +7288,7 @@ namespace ItemForge
                 TurnStatusManager.ResetEntireMatch();
                 BoardNavigationHelper.ResetAsyncState();
                 ForgeAimSession.CancelClientCastFallback();
-                if (ItemForgePlugin.Instance != null) ItemForgePlugin.Instance.EndSandboxSession();
+                if (ItemForgePlugin.Instance != null) ItemForgePlugin.Instance.EndSandboxSession(false);
             }
             catch (Exception e) { ItemForgePlugin.Log.LogWarning("[ItemForge] OnDestroy hook: " + e.Message); }
         }
@@ -11388,8 +11405,9 @@ namespace ItemForge
                 while (t < 1.1f && wheel != null && fxGen == BoardNavigationHelper.SessionGeneration)
                 {
                     t += Time.deltaTime;
-                    float spin = Mathf.Lerp(960f, 150f, t / 1.1f);
-                    wheel.transform.Rotate(Vector3.up, spin * Time.deltaTime);
+                    float spinDt = Time.timeScale > 0.01f ? Mathf.Min(Time.unscaledDeltaTime, 0.05f) : 0f;
+                    float spin = Mathf.Lerp(780f, 150f, Mathf.Clamp01(t / 1.1f));
+                    wheel.transform.Rotate(Vector3.up, spin * spinDt);
                     yield return null;
                 }
                 if (wheel != null) { UnityEngine.Object.Destroy(wheel); wheel = null; }
@@ -11555,8 +11573,9 @@ namespace ItemForge
                 while (t < 0.95f && wheel != null && fxGen == BoardNavigationHelper.SessionGeneration)
                 {
                     t += Time.deltaTime;
-                    float spd = Mathf.Lerp(900f, 140f, t / 0.95f);
-                    wheel.transform.Rotate(Vector3.up, spd * Time.deltaTime);
+                    float spinDt = Time.timeScale > 0.01f ? Mathf.Min(Time.unscaledDeltaTime, 0.05f) : 0f;
+                    float spd = Mathf.Lerp(760f, 140f, Mathf.Clamp01(t / 0.95f));
+                    wheel.transform.Rotate(Vector3.up, spd * spinDt);
                     yield return null;
                 }
                 if (wheel != null) { UnityEngine.Object.Destroy(wheel); wheel = null; }
@@ -11668,10 +11687,12 @@ namespace ItemForge
                 NativeAssetVault.EnsureHarvested();
                 NativeAssetVault.PlayClip(NativeAssetVault.SpringPopClip, target.MidPoint, 0.65f, 0.95f);
                 float t = 0f;
+                float osc = 0f;
                 while (t < 0.85f && target != null && fxGen == BoardNavigationHelper.SessionGeneration)
                 {
                     t += Time.deltaTime;
-                    float s = Mathf.Lerp(1.45f, 2.35f, t / 0.85f) + Mathf.Sin(t * 28f) * 0.1f;
+                    osc += Time.timeScale > 0.01f ? Mathf.Min(Time.unscaledDeltaTime, 0.05f) : 0f;
+                    float s = Mathf.Lerp(1.45f, 2.35f, Mathf.Clamp01(t / 0.85f)) + Mathf.Sin(osc * 22f) * 0.09f;
                     target.transform.localScale = origScale * s;
                     yield return null;
                 }
@@ -11750,13 +11771,15 @@ namespace ItemForge
                     ChaosVisuals.PlayPitchedClip(source != null ? source.blinkClip : null, target.transform.position, 1.55f, 1f);
 
                 var startPos = target.transform.position;
+                var origRot = target.transform.rotation;
                 float t = 0f;
                 while (t < 0.72f && target != null && fxGen == BoardNavigationHelper.SessionGeneration)
                 {
                     t += Time.deltaTime;
-                    float k = Mathf.SmoothStep(0f, 1f, t / 0.72f);
+                    float spinDt = Time.timeScale > 0.01f ? Mathf.Min(Time.unscaledDeltaTime, 0.05f) : 0f;
+                    float k = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / 0.72f));
                     target.transform.position = startPos + Vector3.up * (18f * k);
-                    target.transform.Rotate(Vector3.up, 720f * Time.deltaTime);
+                    target.transform.Rotate(Vector3.up, 420f * spinDt);
                     yield return null;
                 }
                 if (booster != null) { UnityEngine.Object.Destroy(booster); booster = null; }
@@ -11769,13 +11792,15 @@ namespace ItemForge
                 while (t < 0.48f && target != null && fxGen == BoardNavigationHelper.SessionGeneration)
                 {
                     t += Time.deltaTime;
-                    float k = (t / 0.48f) * (t / 0.48f);
+                    float u = Mathf.Clamp01(t / 0.48f);
+                    float k = u * u;
                     target.transform.position = Vector3.Lerp(destPos + Vector3.up * 18f, destPos, k);
                     yield return null;
                 }
 
                 if (target != null && fxGen == BoardNavigationHelper.SessionGeneration)
                 {
+                    target.transform.rotation = origRot;
                     BoardNavigationHelper.SetCustomFlight(target, false);
                     target.SetState(BoardPlayerState.Idle, false);
                     if (target.PlayerAnimation != null) target.PlayerAnimation.Grounded = true;
@@ -12067,9 +12092,10 @@ namespace ItemForge
                 while (t < 0.75f && hole != null && fxGen == BoardNavigationHelper.SessionGeneration)
                 {
                     t += Time.deltaTime;
-                    float s = Mathf.Lerp(0.25f, 1.35f, t / 0.75f);
+                    float spinDt = Time.timeScale > 0.01f ? Mathf.Min(Time.unscaledDeltaTime, 0.05f) : 0f;
+                    float s = Mathf.Lerp(0.25f, 1.35f, Mathf.Clamp01(t / 0.75f));
                     hole.transform.localScale = new Vector3(s, s, s);
-                    hole.transform.Rotate(Vector3.up, 480f * Time.deltaTime);
+                    hole.transform.Rotate(Vector3.up, 380f * spinDt);
                     yield return null;
                 }
                 if (fxGen != BoardNavigationHelper.SessionGeneration) yield break;
@@ -12140,8 +12166,9 @@ namespace ItemForge
                 while (t < 1.15f && cyl != null && fxGen == BoardNavigationHelper.SessionGeneration)
                 {
                     t += Time.deltaTime;
-                    float spin = Mathf.Lerp(920f, 160f, t / 1.15f);
-                    cyl.transform.Rotate(Vector3.up, spin * Time.deltaTime);
+                    float spinDt = Time.timeScale > 0.01f ? Mathf.Min(Time.unscaledDeltaTime, 0.05f) : 0f;
+                    float spin = Mathf.Lerp(780f, 160f, Mathf.Clamp01(t / 1.15f));
+                    cyl.transform.Rotate(Vector3.up, spin * spinDt);
                     yield return null;
                 }
                 if (cyl != null) { UnityEngine.Object.Destroy(cyl); cyl = null; }

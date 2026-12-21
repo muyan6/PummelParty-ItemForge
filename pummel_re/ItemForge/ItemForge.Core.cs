@@ -286,6 +286,39 @@ namespace ItemForge
             return true;
         }
 
+        /// <summary>
+        /// Decides whether the F8 single-player sandbox speed multiplier should overwrite Unity Time.timeScale.
+        /// Returns -1f whenever sandbox is inactive, outside active board play, inside any minigame, paused,
+        /// set to 1x, or already matching currentTimeScale — guaranteeing zero conflict with vanilla
+        /// Modifier_BoardDoubleTime (2x on board, 1x in minigames, 1x on match exit).
+        /// </summary>
+        public static float ResolveSandboxTimeScaleOverride(
+            bool sandboxActive,
+            bool isActiveBoardMode,
+            bool isInMinigame,
+            float sandboxSpeed,
+            float currentTimeScale)
+        {
+            if (!sandboxActive || !isActiveBoardMode || isInMinigame) return -1f;
+            if (sandboxSpeed <= 0.01f || Math.Abs(sandboxSpeed - 1f) <= 0.01f) return -1f;
+            if (currentTimeScale <= 0.01f) return -1f;
+            if (Math.Abs(currentTimeScale - sandboxSpeed) <= 0.05f) return -1f;
+            return sandboxSpeed;
+        }
+
+        /// <summary>
+        /// Scales real-time camera/turn delays inversely with board DoubleTime (clamped to [1x, 2x])
+        /// so camera focus and turn-input return stay synchronized with 2x board animations.
+        /// </summary>
+        public static float ComputeScaledRealDelay(float baseSeconds, float currentTimeScale)
+        {
+            if (baseSeconds <= 0f) return 0f;
+            float scale = currentTimeScale;
+            if (scale < 1f) scale = 1f;
+            else if (scale > 2f) scale = 2f;
+            return baseSeconds / scale;
+        }
+
         public static int EvaluateRevivePreKillState(int prevState, bool isCurTurnPreRoll)
         {
             if (prevState == STATE_ITEM_USING

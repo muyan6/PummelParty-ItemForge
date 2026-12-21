@@ -174,6 +174,12 @@ if ($mainSrc -notmatch 'internal static void Detonate\([\s\S]{0,2200}EffectDefen
 if ($mainSrc -notmatch 'private static IEnumerator CoFocus\([\s\S]{0,1400}CurActionType == BoardActionType\.NoAction[\s\S]{0,600}IsRespawning\(') {
     throw '[StaticGate] BoardCameraDirector.CoFocus must not hijack camera during active BoardAction or player death/respawn'
 }
+if ($mainSrc -match '_gameSpeed\s*=\s*(?:baseScale|GetDefaultBoardTimeScale\s*\()') {
+    throw '[StaticGate] _gameSpeed is strictly for F8 sandbox overrides and must never be assigned DoubleTime baseScale (leaks 2x into minigames)'
+}
+if ($mainSrc -notmatch 'ResolveSandboxTimeScaleOverride\(\s*_sandboxSessionActive,') {
+    throw '[StaticGate] ItemForgePlugin.Update must gate Time.timeScale writes via TurnControlState.ResolveSandboxTimeScaleOverride(_sandboxSessionActive, ...)'
+}
 $boardModesSrc = Get-Content (Join-Path $scriptDir 'ItemForge.BoardModes.cs') -Raw -Encoding UTF8
 if ($boardModesSrc -notmatch 'int goldBeforeRent\s*=\s*cur\.Gold') {
     throw '[StaticGate] BoardModesManager must snapshot goldBeforeRent before RemoveGold to prevent Host/Guest buyout desync'

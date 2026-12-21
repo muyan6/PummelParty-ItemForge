@@ -237,7 +237,7 @@ namespace ItemForge
                     _sessionHeaderWritten = true;
                     string header = Environment.NewLine
                         + "-------- ItemForge Diagnostics Session " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
-                        + " (v1.3.0, Unity " + Application.unityVersion + ") --------"
+                        + " (v1.3.1, Unity " + Application.unityVersion + ") --------"
                         + Environment.NewLine;
                     File.AppendAllText(logPath, header, Encoding.UTF8);
                 }

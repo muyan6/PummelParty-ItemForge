@@ -14,7 +14,7 @@ const payloadSrcDir = path.join(repoRoot, 'ItemForge-Pack', 'payload');
 const shellDir = path.join(managerRoot, 'desktop-shell');
 const webview2Dir = path.join(shellDir, 'webview2');
 const buildTmpDir = path.join(managerRoot, 'build-release');
-const version = '1.3.0';
+const version = '1.3.1';
 const releaseRepoBase = 'https://gitee.com/huasjj/pummel-toybox-release';
 const releaseRoot = path.join(repoRoot, 'release');
 const outDir = path.join(releaseRoot, `ItemForgeStudio-v${version}-win64`);
@@ -493,7 +493,7 @@ async function main() {
   }
   console.log('[gate] Staged installation directory verified: strictly 6 files, 0 plaintext web/icon/json assets.');
 
-  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.3.0_x64-setup.exe)
+  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.3.1_x64-setup.exe)
   const makensis = await resolveMakensis();
   const nsiScript = path.join(shellDir, 'installer.nsi');
   run(
@@ -520,10 +520,9 @@ async function main() {
     modVersion: version,
     releasedAt: new Date().toISOString().slice(0, 10),
     changelog: [
-      '底层架构大升级（覆盖全部 48 件内置道具、自定义连招与原版引擎）：抽离零 Unity 依赖的纯逻辑状态机 TurnControlState、23 种声明式状态目录 StatusCatalog 与统一 7 层防御管线 EffectDefenseRules，消除同类卡死与联动漏洞反复出现',
-      '彻底根治「客机用道具卡 E 关闭道具栏 + 脱困无效」及「木马假道具扣血致死进墓地空地无骰子无倒计时」：新增 Patch_BoardPlayer_StartRespawn 全程追踪墓地复活周期、补全房主联机脱困广播同步、修复 CoFocus 与 ActionKillPlayer 抢镜头并消除 5 秒复活竞态',
-      '联机防分叉全面收敛：引入房主前置权威决策计划包（HostExecPlanPacket）统一锁定随机/目标/槽位/替死偶结果；大富翁与黑市改为客机 WaitingHost 房主权威发牌；地雷与木马按 5 位权威掩码精准重放；补全双端 GiveItem 与重连全量同步（LoadBoardToRejoinGame / RPCNotifyHostOfSuccessfulReconnect）',
-      '同步修复搭便车/倒车魔咒/时停白拆延时炸弹/灵魂绑定双向解绑/2v2 队友协同/贝壳游戏移宝箱等 18 项深层联动缺陷，新增 98 项无头 C# 单测与 33/33 Harmony + 19 项 BoardPlayerState 枚举自动契约门禁',
+      '彻底根治与原版「快速时间（DoubleTime）」模组冲突导致多个原版小游戏变成 2 倍速鬼畜、行动飞快的 Bug：将 F8 沙盒倍速 _gameSpeed 与棋盘 DoubleTime 彻底解耦，禁止退局/脱困同步将其污染为 2x，且非沙盒或小游戏阶段绝不改写 Unity Time.timeScale',
+      '优化「快速时间（2x）」下自定义道具与状态视觉表现：状态头饰、地雷、黑市及转盘/飞天摔/黑洞/气球等高频旋转抖动改为暂停安全的非缩放帧率（飞天摔落地同时恢复原朝向），并按 DoubleTime 同步缩放镜头回位与控权归还等待时长，消除快慢脱节的鬼畜感',
+      '新增 12 项时间倍率/小游戏隔离纯逻辑单测（共 110/110 通过）与 2 条编译期防回归静态门禁，防止类似倍速泄漏再次发生',
     ],
     appDownloadUrl: `${releaseRepoBase}/releases/download/v${version}/ItemForgeStudio_${version}_x64-setup.exe`,
     appSha256: setupHash,
