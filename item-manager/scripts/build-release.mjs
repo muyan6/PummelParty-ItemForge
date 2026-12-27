@@ -14,7 +14,7 @@ const payloadSrcDir = path.join(repoRoot, 'ItemForge-Pack', 'payload');
 const shellDir = path.join(managerRoot, 'desktop-shell');
 const webview2Dir = path.join(shellDir, 'webview2');
 const buildTmpDir = path.join(managerRoot, 'build-release');
-const version = '1.3.1';
+const version = '1.3.2';
 const releaseRepoBase = 'https://gitee.com/huasjj/pummel-toybox-release';
 const releaseRoot = path.join(repoRoot, 'release');
 const outDir = path.join(releaseRoot, `ItemForgeStudio-v${version}-win64`);
@@ -493,7 +493,7 @@ async function main() {
   }
   console.log('[gate] Staged installation directory verified: strictly 6 files, 0 plaintext web/icon/json assets.');
 
-  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.3.1_x64-setup.exe)
+  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.3.2_x64-setup.exe)
   const makensis = await resolveMakensis();
   const nsiScript = path.join(shellDir, 'installer.nsi');
   run(
@@ -520,9 +520,10 @@ async function main() {
     modVersion: version,
     releasedAt: new Date().toISOString().slice(0, 10),
     changelog: [
-      '彻底根治与原版「快速时间（DoubleTime）」模组冲突导致多个原版小游戏变成 2 倍速鬼畜、行动飞快的 Bug：将 F8 沙盒倍速 _gameSpeed 与棋盘 DoubleTime 彻底解耦，禁止退局/脱困同步将其污染为 2x，且非沙盒或小游戏阶段绝不改写 Unity Time.timeScale',
-      '优化「快速时间（2x）」下自定义道具与状态视觉表现：状态头饰、地雷、黑市及转盘/飞天摔/黑洞/气球等高频旋转抖动改为暂停安全的非缩放帧率（飞天摔落地同时恢复原朝向），并按 DoubleTime 同步缩放镜头回位与控权归还等待时长，消除快慢脱节的鬼畜感',
-      '新增 12 项时间倍率/小游戏隔离纯逻辑单测（共 110/110 通过）与 2 条编译期防回归静态门禁，防止类似倍速泄漏再次发生',
+      '彻底根治「移走宝箱（move_goal）」在非官方创意工坊及常规地图上镜头拉远后永久卡死（等待十分钟无法恢复）：新增 DoActionSimple(FinishedPlacingChest) 与 BoardPlayer.FinishCurrentInteraction 双重空栈守卫，消除原生 ActionSpawnGoal 末尾对空交互栈 Pop() 抛异常跳出 FinishCurrentAction 导致的动作队列永久锁死，并同步补全底部按键条恢复与假宝箱图交互租约延长（最长 90s）',
+      '彻底根治收费站栏杆 3D 模型（及地雷、大富翁领地、流动黑市、爆炸/弹道/飞钥匙特效）渗入小游戏：新增 DisableBoard(bool) Harmony 补丁与 Forge_BoardPropsRoot 棋盘世界 3D 容器，切小游戏自动整组隐藏世界物件、截断自定义音效/横幅与异步协程并关闭残留弹窗；颁奖典礼（DisableBoard(true)）同步暂隐玩家自定义挂件/变鸡/隐身/巨人体型，杜绝颁奖台穿帮',
+      '全量兼容 Steam 创意工坊自定义俯视/低角镜头：收口全代码 16 处硬编码 44°~50° 镜头改写，统一经 BoardCameraDirector 按地图原生/工坊默认镜距与俯角（支持至 88°）做相对聚焦并在倒车/移宝箱/脱困后自动还原',
+      '新增 24 项纯逻辑无头单测（共 134/134 通过）、36/36 Harmony + Assembly-CSharp IL 零未解析引用契约门禁及 7 条防回归静态门禁',
     ],
     appDownloadUrl: `${releaseRepoBase}/releases/download/v${version}/ItemForgeStudio_${version}_x64-setup.exe`,
     appSha256: setupHash,

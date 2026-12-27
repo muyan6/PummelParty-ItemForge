@@ -10,8 +10,8 @@ using Newtonsoft.Json;
 using TMPro;
 using UnityEngine;
 
-[assembly: System.Reflection.AssemblyVersion("1.3.1.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("ItemForge v1.3.1")]
+[assembly: System.Reflection.AssemblyVersion("1.3.2.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("ItemForge v1.3.2")]
 
 namespace ItemForge
 {
@@ -126,7 +126,7 @@ namespace ItemForge
     internal static class ForgeNetSync
     {
         internal const ushort MAGIC_EVENT_TYPE = 0xF09E;
-        internal const int PROTOCOL_VERSION = 10301; // v1.3.1
+        internal const int PROTOCOL_VERSION = 10302; // v1.3.2
         private const byte MSG_CLIENT_CAST_REQ = 1;
         private const byte MSG_HOST_EXEC_SYNC = 2;
         private const byte MSG_EXACT_DICE_REQ = 3;
@@ -836,7 +836,11 @@ namespace ItemForge
         private static Coroutine _activeFocus;
         private static float _savedDist = 1f;
         private static float _savedAngle = 45f;
+        private static bool _hasSavedDefault;
         private static float _enemyFocusLockUntil;
+
+        internal static float DefaultDist { get { return _savedDist > 0.2f ? _savedDist : 1f; } }
+        internal static float DefaultAngle { get { return _savedAngle > 10f ? _savedAngle : 45f; } }
 
         internal static void Reset()
         {
@@ -848,16 +852,62 @@ namespace ItemForge
             _enemyFocusLockUntil = 0f;
         }
 
+        internal static void ResetMatchDefaults()
+        {
+            Reset();
+            _savedDist = 1f;
+            _savedAngle = 45f;
+            _hasSavedDefault = false;
+        }
+
         internal static void SaveDefault()
         {
             var board = GameManager.Board;
-            if (board != null && board.Camera != null)
-            {
-                if (board.Camera.TargetDistanceScale > 0.2f && board.Camera.TargetDistanceScale < 1.5f)
-                    _savedDist = board.Camera.TargetDistanceScale;
-                if (board.Camera.TargetCameraAngle > 10f && board.Camera.TargetCameraAngle < 56f)
-                    _savedAngle = board.Camera.TargetCameraAngle;
-            }
+            if (board == null || board.Camera == null) return;
+            // 仅在非瞄准、非全图俯瞰演出期间记录地图默认镜头（兼容创意工坊 60°~88° 俯视地图配置）
+            if (_hasSavedDefault && (ForgeAimSession.Active || _activeFocus != null || board.Camera.TargetDistanceScale >= 1.8f))
+                return;
+            float nextDist;
+            float nextAngle;
+            TurnControlState.NormalizeBoardCameraDefaults(
+                board.Camera.TargetDistanceScale,
+                board.Camera.TargetCameraAngle,
+                _savedDist,
+                _savedAngle,
+                out nextDist,
+                out nextAngle
+            );
+            _savedDist = nextDist;
+            _savedAngle = nextAngle;
+            _hasSavedDefault = true;
+        }
+
+        internal static void RestoreDefaultZoom(GameBoardController board)
+        {
+            if (board == null || board.Camera == null) return;
+            board.Camera.TargetDistanceScale = DefaultDist;
+            board.Camera.TargetCameraAngle = DefaultAngle;
+        }
+
+        internal static void RestoreDefaultCamera(GameBoardController board, Transform target)
+        {
+            if (board == null || board.Camera == null) return;
+            if (target != null)
+                board.Camera.SetTrackedObject(target, Vector3.zero);
+            RestoreDefaultZoom(board);
+        }
+
+        /// <summary>按当前地图默认镜距与俯角做相对缩放/微调，彻底兼容创意工坊自定义高俯视/低角度镜头</summary>
+        internal static void FocusRelative(GameBoardController board, Transform target, float distMultiplier, float angleDelta)
+        {
+            if (board == null || board.Camera == null) return;
+            if (target != null)
+                board.Camera.SetTrackedObject(target, Vector3.zero);
+            float d;
+            float a;
+            TurnControlState.ComputeRelativeFocusCamera(DefaultDist, DefaultAngle, distMultiplier, angleDelta, out d, out a);
+            board.Camera.TargetDistanceScale = d;
+            board.Camera.TargetCameraAngle = a;
         }
 
         /// <summary>N6: 计算当前棋盘活跃节点的真实几何中心，用于居中全图俯瞰</summary>
@@ -895,10 +945,13 @@ namespace ItemForge
         {
             if (board == null || board.Camera == null) return;
             Vector3 center = ComputeMapCenter(board, fallback);
+            float ovDist;
+            float ovAngle;
+            TurnControlState.ComputeOverviewCamera(DefaultDist, DefaultAngle, distScale, angle, out ovDist, out ovAngle);
             board.Camera.SetTrackedObject(null, Vector3.zero);
             board.Camera.MoveTo(center);
-            board.Camera.TargetDistanceScale = distScale;
-            board.Camera.TargetCameraAngle = angle;
+            board.Camera.TargetDistanceScale = ovDist;
+            board.Camera.TargetCameraAngle = ovAngle;
         }
 
         internal static void FocusTarget(BoardPlayer actorToReturn, Transform focusTarget, float holdSec, float distScale, float angle, float shake)
@@ -940,9 +993,7 @@ namespace ItemForge
                 }
                 else if (focusTarget != null)
                 {
-                    board.Camera.SetTrackedObject(focusTarget, Vector3.zero);
-                    board.Camera.TargetDistanceScale = distScale;
-                    board.Camera.TargetCameraAngle = angle;
+                    FocusRelative(board, focusTarget, distScale, angle - 45f);
                 }
                 if (shake > 0f) board.Camera.AddShake(shake);
             }
@@ -964,9 +1015,7 @@ namespace ItemForge
                 && returnTo.PlayerState != BoardPlayerState.Interacting
                 && returnTo.PlayerState != BoardPlayerState.MakingInteractionChoice)
             {
-                board.Camera.SetTrackedObject(returnTo.transform, Vector3.zero);
-                board.Camera.TargetDistanceScale = _savedDist > 0.2f ? _savedDist : 1f;
-                board.Camera.TargetCameraAngle = _savedAngle > 10f ? _savedAngle : 45f;
+                RestoreDefaultCamera(board, returnTo.transform);
             }
             _activeFocus = null;
         }
@@ -1068,6 +1117,7 @@ namespace ItemForge
                 if (ExplosionPrefab != null)
                 {
                     var fx = UnityEngine.Object.Instantiate(ExplosionPrefab, pos, Quaternion.identity);
+                    ChaosVisuals.AttachToBoardWorld(fx);
                     if (Mathf.Abs(scale - 1f) > 0.05f) fx.transform.localScale *= scale;
                     UnityEngine.Object.Destroy(fx, 4.0f);
                 }
@@ -1084,6 +1134,7 @@ namespace ItemForge
                 if (ImpactPrefab != null)
                 {
                     var fx = UnityEngine.Object.Instantiate(ImpactPrefab, pos, Quaternion.identity);
+                    ChaosVisuals.AttachToBoardWorld(fx);
                     UnityEngine.Object.Destroy(fx, 2.5f);
                 }
                 if (PunchImpactClip != null) ChaosVisuals.PlayPitchedClip(PunchImpactClip, pos, 1f, Mathf.Clamp(vol, 0.1f, 0.9f));
@@ -1102,6 +1153,7 @@ namespace ItemForge
                     var dir = end - start;
                     var rot = dir.sqrMagnitude > 0.01f ? Quaternion.LookRotation(dir.normalized) : Quaternion.identity;
                     var trail = UnityEngine.Object.Instantiate(SmokeTrailPrefab, start, rot);
+                    ChaosVisuals.AttachToBoardWorld(trail);
                     var lr = trail.GetComponentInChildren<LineRenderer>();
                     if (lr != null) { lr.positionCount = 2; lr.SetPosition(0, start); lr.SetPosition(1, end); }
                     UnityEngine.Object.Destroy(trail, 2.0f);
@@ -1118,6 +1170,7 @@ namespace ItemForge
                 if (TargeterRingPrefab != null)
                 {
                     var ring = UnityEngine.Object.Instantiate(TargeterRingPrefab, pos + Vector3.up * 0.15f, Quaternion.identity);
+                    ChaosVisuals.AttachToBoardWorld(ring);
                     return ring;
                 }
             }
@@ -1254,50 +1307,59 @@ namespace ItemForge
 
         private static IEnumerator CoFlyKeys(Vector3 from, Vector3 to, int count)
         {
+            int fxGen = BoardNavigationHelper.SessionGeneration;
             var objs = new List<GameObject>();
             var starts = new List<Vector3>();
-            for (int i = 0; i < count; i++)
+            try
             {
-                Vector3 jitter = new Vector3(UnityEngine.Random.Range(-0.7f, 0.7f), UnityEngine.Random.Range(0.4f, 1.2f), UnityEngine.Random.Range(-0.7f, 0.7f));
-                GameObject go;
-                if (FlyingKeyPrefab != null)
+                if (ChaosVisuals.IsBoardExplicitlyDisabled) yield break;
+                for (int i = 0; i < count; i++)
                 {
-                    go = UnityEngine.Object.Instantiate(FlyingKeyPrefab, from + jitter, Quaternion.identity);
-                    foreach (var mb in go.GetComponentsInChildren<MonoBehaviour>()) mb.enabled = false;
+                    Vector3 jitter = new Vector3(UnityEngine.Random.Range(-0.7f, 0.7f), UnityEngine.Random.Range(0.4f, 1.2f), UnityEngine.Random.Range(-0.7f, 0.7f));
+                    GameObject go;
+                    if (FlyingKeyPrefab != null)
+                    {
+                        go = UnityEngine.Object.Instantiate(FlyingKeyPrefab, from + jitter, Quaternion.identity);
+                        foreach (var mb in go.GetComponentsInChildren<MonoBehaviour>()) mb.enabled = false;
+                    }
+                    else
+                    {
+                        go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                        var col = go.GetComponent<Collider>();
+                        if (col != null) UnityEngine.Object.Destroy(col);
+                        go.transform.position = from + jitter;
+                        go.transform.localScale = Vector3.one * 0.35f;
+                        var r = go.GetComponent<Renderer>();
+                        if (r != null) r.sharedMaterial = ForgeMaterialPool.GetOrCreate(new Color(1f, 0.82f, 0.12f), true);
+                    }
+                    ChaosVisuals.AttachToBoardWorld(go);
+                    objs.Add(go);
+                    starts.Add(from + jitter);
                 }
-                else
-                {
-                    go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                    var col = go.GetComponent<Collider>();
-                    if (col != null) UnityEngine.Object.Destroy(col);
-                    go.transform.position = from + jitter;
-                    go.transform.localScale = Vector3.one * 0.35f;
-                    var r = go.GetComponent<Renderer>();
-                    if (r != null) r.material = ChaosVisuals.MakeMat(new Color(1f, 0.82f, 0.12f), true);
-                }
-                objs.Add(go);
-                starts.Add(from + jitter);
-            }
 
-            float t = 0f;
-            float dur = 0.65f;
-            while (t < dur)
-            {
-                t += Time.deltaTime;
-                float u = Mathf.Clamp01(t / dur);
-                float smooth = Mathf.SmoothStep(0f, 1f, u);
-                for (int i = 0; i < objs.Count; i++)
+                float t = 0f;
+                float dur = 0.65f;
+                while (t < dur && fxGen == BoardNavigationHelper.SessionGeneration && !ChaosVisuals.IsBoardExplicitlyDisabled)
                 {
-                    if (objs[i] == null) continue;
-                    Vector3 p = Vector3.Lerp(starts[i], to + Vector3.up * 1.1f, smooth);
-                    p.y += Mathf.Sin(u * Mathf.PI) * (3.2f + (i % 3) * 0.6f);
-                    objs[i].transform.position = p;
-                    objs[i].transform.Rotate(Vector3.up, 540f * Time.deltaTime);
+                    t += Time.deltaTime;
+                    float u = Mathf.Clamp01(t / dur);
+                    float smooth = Mathf.SmoothStep(0f, 1f, u);
+                    for (int i = 0; i < objs.Count; i++)
+                    {
+                        if (objs[i] == null) continue;
+                        Vector3 p = Vector3.Lerp(starts[i], to + Vector3.up * 1.1f, smooth);
+                        p.y += Mathf.Sin(u * Mathf.PI) * (3.2f + (i % 3) * 0.6f);
+                        objs[i].transform.position = p;
+                        objs[i].transform.Rotate(Vector3.up, 540f * Time.deltaTime);
+                    }
+                    yield return null;
                 }
-                yield return null;
             }
-            for (int i = 0; i < objs.Count; i++)
-                if (objs[i] != null) UnityEngine.Object.Destroy(objs[i]);
+            finally
+            {
+                for (int i = 0; i < objs.Count; i++)
+                    if (objs[i] != null) UnityEngine.Object.Destroy(objs[i]);
+            }
         }
     }
 
@@ -1440,6 +1502,7 @@ namespace ItemForge
                                 {
                                     ui.SetInputPlayer(player.GamePlayer);
                                     ui.SetInputStatus(true);
+                                    ui.ShowBoardControls();
                                 }
                             }
                         }
@@ -1602,12 +1665,7 @@ namespace ItemForge
                 }
                 else
                 {
-                if (board.Camera != null)
-                {
-                    board.Camera.SetTrackedObject(landingPlayer.transform, Vector3.zero);
-                    board.Camera.TargetDistanceScale = 1.0f;
-                    board.Camera.TargetCameraAngle = 45f;
-                }
+                BoardCameraDirector.FocusRelative(board, landingPlayer.transform, 1.0f, 0f);
                 int interGen = BeginInteractionLease(landingPlayer);
                 try
                 {
@@ -1626,8 +1684,11 @@ namespace ItemForge
                     }
 
                     float wait = 0f;
-                    while (landingPlayer != null && landingPlayer.LocalHealth > 0 && landingPlayer.IsInInteractionSession && wait < 35f && interGen == BoardNavigationHelper.SessionGeneration)
+                    while (landingPlayer != null && landingPlayer.LocalHealth > 0 && interGen == BoardNavigationHelper.SessionGeneration)
                     {
+                        bool boardActionBusy = board != null && (board.CurActionType != BoardActionType.NoAction || board.QueuedActionsCount > 0);
+                        if (!TurnControlState.ShouldKeepInteractionLeaseWaiting(landingPlayer.IsInInteractionSession, boardActionBusy, wait, 45f, 90f))
+                            break;
                         wait += Time.unscaledDeltaTime;
                         yield return null;
                     }
@@ -1671,11 +1732,7 @@ namespace ItemForge
                 yield break;
             }
 
-            if (board.Camera != null)
-            {
-                board.Camera.SetTrackedObject(landingPlayer.transform, Vector3.zero);
-                board.Camera.TargetDistanceScale = 1.15f;
-            }
+            BoardCameraDirector.FocusRelative(board, landingPlayer.transform, 1.15f, 0f);
 
                 int evGen = BeginInteractionLease(landingPlayer);
                 try
@@ -1756,12 +1813,7 @@ namespace ItemForge
                 // P0-01: 配合 SetCustomFlight 屏蔽原生 BoardPlayer.Update 的 MoveArc 残值瞬移与次帧切 Idle
                 player.SetState(BoardPlayerState.MoveArc, false);
                 if (player.PlayerAnimation != null) player.PlayerAnimation.Grounded = false;
-                if (board != null && board.Camera != null)
-                {
-                    board.Camera.SetTrackedObject(player.transform, Vector3.zero);
-                    board.Camera.TargetDistanceScale = 1.45f;
-                    board.Camera.TargetCameraAngle = 50f;
-                }
+                BoardCameraDirector.FocusRelative(board, player.transform, 1.45f, 5f);
 
                 float elapsed = 0f;
                 while (elapsed < duration && player != null && fxGen == SessionGeneration)
@@ -1813,12 +1865,7 @@ namespace ItemForge
             try
             {
                 var board = GameManager.Board;
-                if (board != null && board.Camera != null)
-                {
-                    board.Camera.SetTrackedObject(target.transform, Vector3.zero);
-                    board.Camera.TargetDistanceScale = 1.1f;
-                    board.Camera.TargetCameraAngle = 45f;
-                }
+                BoardCameraDirector.FocusRelative(board, target.transform, 1.1f, 0f);
 
                 Vector3 groundPos = target.transform.position;
                 Vector3 groundNormal = Vector3.up;
@@ -2029,12 +2076,7 @@ namespace ItemForge
             try
             {
                 var board = GameManager.Board;
-                if (board != null && board.Camera != null)
-                {
-                    board.Camera.SetTrackedObject(target.transform, Vector3.zero);
-                    board.Camera.TargetDistanceScale = 1.35f;
-                    board.Camera.TargetCameraAngle = 50f;
-                }
+                BoardCameraDirector.FocusRelative(board, target.transform, 1.35f, 5f);
                 target.MoveArc(dest, speed, Mathf.Max(arcHeight, 14f));
                 float wait = 0f;
                 while (target != null && (target.PlayerState == BoardPlayerState.MoveArc || target.PlayerState == BoardPlayerState.MoveJump) && wait < 5.0f && fxGen == SessionGeneration)
@@ -2259,12 +2301,7 @@ namespace ItemForge
                 LockedTarget = ForgeItem.PickConditionTarget(owner, Candidates, def.target, def.kind);
                 if (LockedTarget != null)
                 {
-                    if (board.Camera != null)
-                    {
-                        board.Camera.SetTrackedObject(LockedTarget.transform, Vector3.zero);
-                        board.Camera.TargetDistanceScale = 1.15f;
-                        board.Camera.TargetCameraAngle = 48f;
-                    }
+                    BoardCameraDirector.FocusRelative(board, LockedTarget.transform, 1.15f, 3f);
                     SpawnReticle(LockedTarget.transform, new Color(1f, 0.25f, 0.18f));
                     ChaosVisuals.PlayPitchedClip(owner.blinkClip, LockedTarget.transform.position, 1.35f, 0.45f);
                 }
@@ -2278,11 +2315,7 @@ namespace ItemForge
             }
             else
             {
-                if (board.Camera != null)
-                {
-                    board.Camera.SetTrackedObject(owner.transform, Vector3.zero);
-                    board.Camera.TargetDistanceScale = 0.88f;
-                }
+                BoardCameraDirector.FocusRelative(board, owner.transform, 0.88f, 0f);
                 SpawnReticle(owner.transform, new Color(0.15f, 0.9f, 0.55f));
             }
         }
@@ -2295,11 +2328,7 @@ namespace ItemForge
             if (t == null) return;
             var board = GameManager.Board;
             if (!OverviewMap && board != null && board.Camera != null)
-            {
-                board.Camera.SetTrackedObject(t.transform, Vector3.zero);
-                board.Camera.TargetDistanceScale = 1.15f;
-                board.Camera.TargetCameraAngle = 48f;
-            }
+                BoardCameraDirector.FocusRelative(board, t.transform, 1.15f, 3f);
             SpawnReticle(t.transform, new Color(1f, 0.82f, 0.12f));
             ChaosVisuals.PlayPitchedClip(Owner != null ? Owner.blinkClip : null, t.transform.position, 1.55f, 0.45f);
         }
@@ -2318,27 +2347,13 @@ namespace ItemForge
             else
             {
                 if (Mode == AimMode.ManualPick && SelectedIdx >= 0 && SelectedIdx < Candidates.Count && Candidates[SelectedIdx] != null)
-                {
-                    board.Camera.SetTrackedObject(Candidates[SelectedIdx].transform, Vector3.zero);
-                    board.Camera.TargetDistanceScale = 1.15f;
-                    board.Camera.TargetCameraAngle = 48f;
-                }
+                    BoardCameraDirector.FocusRelative(board, Candidates[SelectedIdx].transform, 1.15f, 3f);
                 else if (Mode == AimMode.LockedCondition && LockedTarget != null)
-                {
-                    board.Camera.SetTrackedObject(LockedTarget.transform, Vector3.zero);
-                    board.Camera.TargetDistanceScale = 1.15f;
-                    board.Camera.TargetCameraAngle = 48f;
-                }
+                    BoardCameraDirector.FocusRelative(board, LockedTarget.transform, 1.15f, 3f);
                 else if (Mode == AimMode.RandomCast || Mode == AimMode.GlobalZoom)
-                {
                     BoardCameraDirector.MoveToMapOverview(board, Owner, 2.25f, 62f);
-                }
                 else
-                {
-                    board.Camera.SetTrackedObject(Owner.transform, Vector3.zero);
-                    board.Camera.TargetDistanceScale = 0.88f;
-                    board.Camera.TargetCameraAngle = 45f;
-                }
+                    BoardCameraDirector.FocusRelative(board, Owner.transform, 0.88f, 0f);
             }
         }
 
@@ -2708,12 +2723,7 @@ namespace ItemForge
                 if (!isSandbox && ZP.Net.NetSystem.IsConnected && board != null && board.CurPlayer == prevOwner &&
                     prevOwner.GamePlayer != null && prevOwner.GamePlayer.IsLocalPlayer && !prevOwner.GamePlayer.IsAI)
                 {
-                    if (board.Camera != null)
-                    {
-                        board.Camera.SetTrackedObject(prevOwner.transform, Vector3.zero);
-                        board.Camera.TargetDistanceScale = 1.0f;
-                        board.Camera.TargetCameraAngle = 45f;
-                    }
+                    BoardCameraDirector.RestoreDefaultCamera(board, prevOwner.transform);
                     board.QueueAction(new ActionSimple(SimpleBoardAction.CloseInventory));
                     ForgeDiagnostics.Record("AimCancel", "queued network CloseInventory for " + prevOwner.GamePlayer.Name);
                 }
@@ -2771,6 +2781,8 @@ namespace ItemForge
                                 : BoardInputType.PlayerTurn);
                         ui.SetBoardInputHelpType(helpType);
                         ui.SetInputStatus(true);
+                        // ActionSpawnGoal 等原生动作会调用 HideBoardControls()，归还控制权时必须同步恢复底部按键条显示
+                        ui.ShowBoardControls();
                     }
                 }
                 GameManager.ShowModifierUI();
@@ -2783,11 +2795,7 @@ namespace ItemForge
             RestoreTurnStateOnly(owner);
             var board = GameManager.Board;
             if (board != null && board.Camera != null && owner != null)
-            {
-                board.Camera.SetTrackedObject(owner.transform, Vector3.zero);
-                board.Camera.TargetDistanceScale = 1f;
-                board.Camera.TargetCameraAngle = 45f;
-            }
+                BoardCameraDirector.RestoreDefaultCamera(board, owner.transform);
         }
 
         internal static void DrawAimHUD()
@@ -2831,7 +2839,7 @@ namespace ItemForge
     }
 
     // ============================ 插件入口 ============================
-    [BepInPlugin("yg.pummel.itemforge", "Pummel Party Item Forge", "1.3.1")]
+    [BepInPlugin("yg.pummel.itemforge", "Pummel Party Item Forge", "1.3.2")]
     public class ItemForgePlugin : BaseUnityPlugin
     {
         internal static ItemForgePlugin Instance;
@@ -2975,7 +2983,9 @@ namespace ItemForge
                 typeof(Patch_GameBoardController_EndInteractionSession),
                 typeof(Patch_GameBoardController_EndTurn),
                 typeof(Patch_GameBoardController_ShowMinigameResults),
+                typeof(Patch_GameBoardController_DisableBoard),
                 typeof(Patch_GameBoardController_EnableBoard),
+                typeof(Patch_GameBoardController_DoActionSimple),
                 typeof(Patch_GameBoardController_FinishGame),
                 typeof(Patch_GameBoardController_OnDestroy),
                 typeof(Patch_GameBoardController_Save),
@@ -2989,6 +2999,7 @@ namespace ItemForge
                 typeof(Patch_BoardPlayer_Move),
                 typeof(Patch_BoardPlayer_ChooseDirection),
                 typeof(Patch_BoardPlayer_EndTurn),
+                typeof(Patch_BoardPlayer_FinishCurrentInteraction),
                 typeof(Patch_BoardPlayer_ApplyDamage),
                 typeof(Patch_BoardModifier_ModifyAppliedDamage),
                 typeof(Patch_BoardPlayer_SetVisible),
@@ -3010,7 +3021,7 @@ namespace ItemForge
                     Log.LogError("[ItemForge] Harmony 挂钩失败 " + patchTypes[i].Name + ": " + pe);
                 }
             }
-            Log.LogInfo("[ItemForge] v1.3.1 就绪（Harmony " + patchedOk + "/" + patchTypes.Length + " | 70种效果底座 + 复合积木 + 48件道具 + 大富翁买地/流动黑市）");
+            Log.LogInfo("[ItemForge] v1.3.2 就绪（Harmony " + patchedOk + "/" + patchTypes.Length + " | 70种效果底座 + 复合积木 + 48件道具 + 大富翁买地/流动黑市）");
         }
 
         internal static void RunFX(IEnumerator routine)
@@ -3033,7 +3044,7 @@ namespace ItemForge
         {
             if (!Cfg.banner) return;
             Log.LogInfo("==================================================");
-            Log.LogInfo("  Pummel Party Item Forge v1.3.1   by " + Cfg.author);
+            Log.LogInfo("  Pummel Party Item Forge v1.3.2   by " + Cfg.author);
             Log.LogInfo("  70种效果底座 + 复合积木连招 + 48件内置道具 + 可选扩展玩法");
             if (!string.IsNullOrEmpty(Cfg.communityText))
                 Log.LogInfo("  " + Cfg.communityText);
@@ -3126,11 +3137,20 @@ namespace ItemForge
                 Cursor.lockState = CursorLockMode.None;
             }
 
-            // 视觉装饰旋转/漂浮使用非缩放帧时间（暂停时归零），避免原版 DoubleTime(2x) 下状态/地雷/黑市模型高频鬼畜抖动
-            float visualDt = Time.timeScale > 0.01f ? Mathf.Min(Time.unscaledDeltaTime, 0.05f) : 0f;
-            TurnStatusManager.TickVisuals(visualDt);
-            BoardMineManager.Tick(visualDt);
-            BoardModesManager.Tick(visualDt);
+            // 视觉装饰旋转/漂浮使用非缩放帧时间（暂停时归零），且仅在棋盘可见且非小游戏时展示与驱动所有棋盘世界 3D 物件（防收费站/地雷/领地/黑市渗入小游戏）
+            bool boardWorldVisible = TurnControlState.ShouldShowBoardWorldVisuals(
+                IsActiveBoardMode(curBoard),
+                inMinigame,
+                ChaosVisuals.IsBoardExplicitlyDisabled
+            );
+            ChaosVisuals.SyncBoardWorldVisibility(boardWorldVisible);
+            if (boardWorldVisible)
+            {
+                float visualDt = Time.timeScale > 0.01f ? Mathf.Min(Time.unscaledDeltaTime, 0.05f) : 0f;
+                TurnStatusManager.TickVisuals(visualDt);
+                BoardMineManager.Tick(visualDt);
+                BoardModesManager.Tick(visualDt);
+            }
 
             if (Time.unscaledTime < _nextPoolCheck) return;
             _nextPoolCheck = Time.unscaledTime + 2f;
@@ -3170,7 +3190,12 @@ namespace ItemForge
         private void OnGUI()
         {
             var board = GameManager.Board;
-            if (!IsActiveBoardMode(board)) { _boardActiveSince = -1f; return; }
+            bool inMinigame = GameManager.Minigame != null || (board != null && board.BoardState == GameBoardState.Minigame);
+            if (!TurnControlState.ShouldShowBoardWorldVisuals(IsActiveBoardMode(board), inMinigame, ChaosVisuals.IsBoardExplicitlyDisabled))
+            {
+                _boardActiveSince = -1f;
+                return;
+            }
             if (_boardActiveSince < 0f) _boardActiveSince = Time.unscaledTime;
 
             ForgeAimSession.DrawAimHUD();
@@ -3185,14 +3210,14 @@ namespace ItemForge
                 if (Time.unscaledTime - _boardActiveSince < 5f || (_sandboxSessionActive && Mathf.Abs(_gameSpeed - 1f) > 0.01f))
                 {
                     string hud = CanOpenSandbox(board)
-                        ? ("ItemForge v1.3.1 · [F8] 单机沙盒 (倍速:" + _gameSpeed + "x)")
-                        : "ItemForge v1.3.1 已就绪 · 脱困 [Ctrl+Shift+F9]";
+                        ? ("ItemForge v1.3.2 · [F8] 单机沙盒 (倍速:" + _gameSpeed + "x)")
+                        : "ItemForge v1.3.2 已就绪 · 脱困 [Ctrl+Shift+F9]";
                     GUI.Box(new Rect(Screen.width * 0.5f - 175f, 8f, 350f, 24f), hud);
                 }
                 return;
             }
 
-            _winRect = GUI.Window(902026, _winRect, DrawSandboxWindow, "ItemForge v1.3.1 单机测试沙盒 [F8 隐藏]");
+            _winRect = GUI.Window(902026, _winRect, DrawSandboxWindow, "ItemForge v1.3.2 单机测试沙盒 [F8 隐藏]");
         }
 
         private void DrawSandboxWindow(int winId)
@@ -3532,12 +3557,7 @@ namespace ItemForge
                         else
                         {
                             // 客机绝不私自把 CurPlayer 强改成 GetTurnInput 制造单端假移动
-                            if (board.Camera != null)
-                            {
-                                board.Camera.SetTrackedObject(cur.transform, Vector3.zero);
-                                board.Camera.TargetDistanceScale = 1.0f;
-                                board.Camera.TargetCameraAngle = 45f;
-                            }
+                            BoardCameraDirector.RestoreDefaultCamera(board, cur.transform);
                             unstuckActionDesc = "guest-move-cleanup-notify-host";
                         }
                     }
@@ -3613,9 +3633,7 @@ namespace ItemForge
                     }
                     else if (board.Camera != null)
                     {
-                        board.Camera.SetTrackedObject(cur.transform, Vector3.zero);
-                        board.Camera.TargetDistanceScale = 1.0f;
-                        board.Camera.TargetCameraAngle = 45f;
+                        BoardCameraDirector.RestoreDefaultCamera(board, cur.transform);
                     }
                 }
 
@@ -5093,6 +5111,61 @@ namespace ItemForge
             }
         }
 
+        /// <summary>
+        /// 颁奖典礼(DisableBoard(enablePlayers=true))期间玩家对象保持激活，统一暂隐挂在玩家身上的自定义 3D 状态挂件、
+        /// 临时恢复人形可见性与基础体型，避免变鸡/隐身/巨人/铁球/灵魂锁链穿帮到颁奖台。
+        /// </summary>
+        internal static void SuspendPlayerStatusVisuals(GameBoardController board)
+        {
+            if (board == null || board.BoardPlayers == null) return;
+            for (int pi = 0; pi < board.BoardPlayers.Count; pi++)
+            {
+                var p = board.BoardPlayers[pi];
+                if (p == null) continue;
+                short gid = KeyOf(p);
+                Vector3 baseScale;
+                if (BaseScaleByPlayer.TryGetValue(gid, out baseScale))
+                    p.transform.localScale = baseScale;
+                var list = GetStatuses(p);
+                if (list != null)
+                {
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        var st = list[i];
+                        if (st == null) continue;
+                        if (st.visualObj != null) st.visualObj.SetActive(false);
+                        if (st.hiddenRenderers != null)
+                        {
+                            for (int j = 0; j < st.hiddenRenderers.Count; j++)
+                                if (st.hiddenRenderers[j] != null) st.hiddenRenderers[j].enabled = true;
+                        }
+                    }
+                }
+                if (p.CactusScript == null && p.PresentScript == null)
+                    p.Visible = true;
+            }
+        }
+
+        internal static void ResumePlayerStatusVisuals(GameBoardController board)
+        {
+            if (board == null || board.BoardPlayers == null) return;
+            for (int pi = 0; pi < board.BoardPlayers.Count; pi++)
+            {
+                var p = board.BoardPlayers[pi];
+                if (p == null) continue;
+                var list = GetStatuses(p);
+                if (list != null)
+                {
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        var st = list[i];
+                        if (st != null && st.remainingTurns > 0 && st.visualObj != null)
+                            st.visualObj.SetActive(true);
+                    }
+                }
+            }
+        }
+
         internal static bool TryConsumeExactDiceForTwitch(BoardPlayer player, out int lockedSteps)
         {
             lockedSteps = 0;
@@ -5124,7 +5197,8 @@ namespace ItemForge
             ExtraTurnUsedThisRound.Clear();
             ModDisabledItemsPlayers.Clear();
             _lastKnownTurnNum = -1;
-            BoardCameraDirector.Reset();
+            BoardCameraDirector.ResetMatchDefaults();
+            ChaosVisuals.ClearBoardWorldRoot();
             NativeAssetVault.ClearBannerQueue();
             ForgeDecisionTape.ResetAll();
             BoardMineManager.ClearAll();
@@ -5662,6 +5736,7 @@ namespace ItemForge
         {
             if (player == null) return;
             BoardNavigationHelper.BumpEpoch();
+            BoardCameraDirector.SaveDefault();
             if (player.TurnSkip > 0) player.TurnSkip = 0; // 防原版缺陷 TurnSkip 残留卡死
             ForgeNetSync.BroadcastHandshakeIfNeeded(GameManager.Board, false);
             ClearAllIfNewGame();
@@ -6931,6 +7006,29 @@ namespace ItemForge
         }
     }
 
+    [HarmonyPatch(typeof(GameBoardController), "DisableBoard", new Type[] { typeof(bool) })]
+    internal static class Patch_GameBoardController_DisableBoard
+    {
+        private static void Postfix(GameBoardController __instance, bool enablePlayers)
+        {
+            try
+            {
+                // 切入小游戏/颁奖台时同步隐藏全部自定义棋盘世界 3D 物件与瞬态特效、截断自定义音效与横幅、复位异步协程与弹窗
+                ChaosVisuals.SetBoardWorldVisible(false);
+                ChaosVisuals.StopAllCustomSfx();
+                NativeAssetVault.ClearBannerQueue();
+                BoardNavigationHelper.ResetAsyncState();
+                BoardCameraDirector.Reset();
+                ForgeAimSession.Cancel(false);
+                ExactDiceSession.Close();
+                BoardModesManager.ClosePrompt();
+                if (TurnControlState.ShouldSuspendPlayerStatusVisuals(enablePlayers))
+                    TurnStatusManager.SuspendPlayerStatusVisuals(__instance);
+            }
+            catch (Exception e) { ItemForgePlugin.Log.LogWarning("[ItemForge] DisableBoard hook: " + e.Message); }
+        }
+    }
+
     [HarmonyPatch(typeof(GameBoardController), "EnableBoard")]
     internal static class Patch_GameBoardController_EnableBoard
     {
@@ -6942,10 +7040,13 @@ namespace ItemForge
                 BoardNavigationHelper.ResetAsyncState();
                 ForgeAimSession.Cancel(false);
                 ExactDiceSession.Close();
-                // 切小游戏回棋盘后统一重算全员隐身/变鸡/体型，防止 OnDisable(Ragdolling) 或原生恢复打开被隐藏的人形渲染器
+                BoardModesManager.ClosePrompt();
+                ChaosVisuals.SetBoardWorldVisible(true);
+                // 切小游戏回棋盘后统一恢复挂件并重算全员隐身/变鸡/体型，防止 OnDisable(Ragdolling) 或原生恢复打开被隐藏的人形渲染器
                 var curBoard = GameManager.Board;
                 if (curBoard != null && curBoard.BoardPlayers != null)
                 {
+                    TurnStatusManager.ResumePlayerStatusVisuals(curBoard);
                     for (int pi = 0; pi < curBoard.BoardPlayers.Count; pi++)
                         if (curBoard.BoardPlayers[pi] != null)
                             TurnStatusManager.RecomputePlayerState(curBoard.BoardPlayers[pi]);
@@ -6957,6 +7058,64 @@ namespace ItemForge
                     ForgeNetSync.RequestCompanionState(GameManager.Board);
             }
             catch (Exception e) { ItemForgePlugin.Log.LogWarning("[ItemForge] EnableBoard hook: " + e.Message); }
+        }
+    }
+
+    /// <summary>
+    /// 根治 move_goal（移走宝箱）在全地图（含创意工坊）永久卡死：
+    /// 原生 ActionSpawnGoal Step 5 末尾无条件派发 SimpleBoardAction.FinishedPlacingChest，
+    /// DoActionSimple 对该分支直接调用 CurPlayer.FinishCurrentInteraction() -> m_interactionSessionStack.Pop()，
+    /// 道具在摇骰前施放时交互栈为空，抛出 InvalidOperationException 被 try/catch 吞掉且跳过 FinishCurrentAction()，导致动作队列永久锁死！
+    /// 当不在交互会话中时直接结束当前动作并安全放行，正常买宝箱(TrophyInteraction)走原生路径不受影响。
+    /// </summary>
+    [HarmonyPatch(typeof(GameBoardController), "DoActionSimple", new Type[] { typeof(SimpleBoardAction) })]
+    internal static class Patch_GameBoardController_DoActionSimple
+    {
+        private static readonly System.Reflection.MethodInfo M_FinishCurrentAction = AccessTools.Method(typeof(GameBoardController), "FinishCurrentAction");
+
+        private static bool Prefix(GameBoardController __instance, SimpleBoardAction action)
+        {
+            try
+            {
+                if (action == SimpleBoardAction.FinishedPlacingChest)
+                {
+                    var cur = __instance != null ? __instance.CurPlayer : null;
+                    bool shouldRunNative = TurnControlState.ShouldRunFinishedPlacingChestFinishInteraction(
+                        cur != null,
+                        cur != null && cur.IsInInteractionSession
+                    );
+                    if (!shouldRunNative)
+                    {
+                        if (__instance != null && M_FinishCurrentAction != null)
+                            M_FinishCurrentAction.Invoke(__instance, null);
+                        if (cur != null && cur.PlayerState == BoardPlayerState.GetTurnInput &&
+                            cur.GamePlayer != null && cur.GamePlayer.IsLocalPlayer && !cur.GamePlayer.IsAI)
+                        {
+                            var ui = GameManager.UIController;
+                            if (ui != null) ui.ShowBoardControls();
+                        }
+                        ForgeDiagnostics.Record("FinishChestGuard", "Completed FinishedPlacingChest outside interaction session (prevented empty-stack deadlock)");
+                        return false;
+                    }
+                }
+            }
+            catch (Exception e) { ItemForgePlugin.Log.LogWarning("[ItemForge] DoActionSimple guard: " + e.Message); }
+            return true;
+        }
+    }
+
+    /// <summary>底层双保险：保护 BoardPlayer.FinishCurrentInteraction() 永不对空交互栈执行 Pop() 抛异常卡死动作队列</summary>
+    [HarmonyPatch(typeof(BoardPlayer), "FinishCurrentInteraction")]
+    internal static class Patch_BoardPlayer_FinishCurrentInteraction
+    {
+        private static bool Prefix(BoardPlayer __instance)
+        {
+            if (__instance == null || !__instance.IsInInteractionSession)
+            {
+                ForgeDiagnostics.Record("FinishInteractionGuard", "Skipped FinishCurrentInteraction on empty interaction stack");
+                return false;
+            }
+            return true;
         }
     }
 
@@ -7629,7 +7788,7 @@ namespace ItemForge
 
         private static void Postfix(BoardPlayer __instance, bool value)
         {
-            if (_inGuard || !value || __instance == null) return;
+            if (_inGuard || !value || __instance == null || ChaosVisuals.IsBoardExplicitlyDisabled) return;
             try
             {
                 if (TurnStatusManager.HasActiveStatus(__instance, "ghost"))
@@ -8420,6 +8579,64 @@ namespace ItemForge
     // ============================ 精致 3D 特效与 ParticleSystem 工具箱（彻底移除塑料大圆盘！） ============================
     internal static class ChaosVisuals
     {
+        private static GameObject _boardPropsRoot;
+        internal static bool IsBoardExplicitlyDisabled;
+
+        private static Transform EnsureBoardPropsRoot()
+        {
+            if (_boardPropsRoot == null)
+            {
+                _boardPropsRoot = new GameObject("Forge_BoardPropsRoot");
+                var board = GameManager.Board;
+                bool inMinigame = GameManager.Minigame != null || (board != null && board.BoardState == GameBoardState.Minigame);
+                bool active = TurnControlState.ShouldShowBoardWorldVisuals(
+                    board != null && GameManager.partyGameMode == PartyGameMode.BoardGame &&
+                    board.BoardState != GameBoardState.Loading &&
+                    board.BoardState != GameBoardState.Initializing &&
+                    board.BoardState != GameBoardState.EndingGame &&
+                    board.BoardState != GameBoardState.PummelAwards &&
+                    board.BoardState != GameBoardState.MinigamesOnlyPlay &&
+                    board.BoardState != GameBoardState.Minigame,
+                    inMinigame,
+                    IsBoardExplicitlyDisabled
+                );
+                _boardPropsRoot.SetActive(active);
+            }
+            return _boardPropsRoot.transform;
+        }
+
+        /// <summary>统一收纳所有棋盘世界空间 3D 模型（收费站/地雷/大富翁领地/黑市摊位/地面特效），切入小游戏时自动整组隐藏，绝不穿帮</summary>
+        internal static void AttachToBoardWorld(GameObject obj)
+        {
+            if (obj == null) return;
+            try { obj.transform.SetParent(EnsureBoardPropsRoot(), true); }
+            catch { }
+        }
+
+        internal static void SetBoardWorldVisible(bool visible)
+        {
+            IsBoardExplicitlyDisabled = !visible;
+            if (_boardPropsRoot != null && _boardPropsRoot.activeSelf != visible)
+                _boardPropsRoot.SetActive(visible);
+        }
+
+        internal static void SyncBoardWorldVisibility(bool visible)
+        {
+            if (_boardPropsRoot != null && _boardPropsRoot.activeSelf != visible)
+                _boardPropsRoot.SetActive(visible);
+        }
+
+        internal static void ClearBoardWorldRoot()
+        {
+            IsBoardExplicitlyDisabled = false;
+            StopAllCustomSfx();
+            if (_boardPropsRoot != null)
+            {
+                try { UnityEngine.Object.Destroy(_boardPropsRoot); } catch { }
+                _boardPropsRoot = null;
+            }
+        }
+
         /// <summary>
         /// F01: 安全布娃娃门禁：原生 ExternalSpawnRagDoll 会强制把 PlayerState 改成 Ragdolling(16) 并在 1.7s 后改回 Idle(0)，
         /// 若作用在当前回合/正在走路/选岔路/交互中的玩家身上会直接截断 ActionMovePlayer 或冻死岔路箭头与摇骰输入！
@@ -8527,17 +8744,38 @@ namespace ItemForge
         }
 
         private static readonly Dictionary<int, float> LastSfxTime = new Dictionary<int, float>();
+        private static readonly List<GameObject> ActiveSfxObjects = new List<GameObject>();
         private static int _activeSfxCount;
+
+        internal static void StopAllCustomSfx()
+        {
+            for (int i = ActiveSfxObjects.Count - 1; i >= 0; i--)
+            {
+                var go = ActiveSfxObjects[i];
+                if (go != null)
+                {
+                    try
+                    {
+                        var src = go.GetComponent<AudioSource>();
+                        if (src != null) src.Stop();
+                        UnityEngine.Object.Destroy(go);
+                    }
+                    catch { }
+                }
+            }
+            ActiveSfxObjects.Clear();
+            _activeSfxCount = 0;
+        }
 
         /// <summary>
         /// A01 + OPT-03: 克制自然的短音效播放器：
         /// 1. 音高严格钳位 [0.88, 1.18]，告别刺耳尖叫或鬼畜慢放；
         /// 2. 所有自定义音效上限 1.15s 并平滑淡出，杜绝原生循环音效拖尾 6~10 秒；
-        /// 3. 80ms 同音效去重 + 全局最大 4 轨并发限制，防止全图 AOE 爆音削波。
+        /// 3. 80ms 同音效去重 + 全局最大 4 轨并发限制，防止全图 AOE 爆音削波；切小游戏自动静音清理。
         /// </summary>
         internal static void PlayPitchedClip(AudioClip clip, Vector3 pos, float pitch, float volume)
         {
-            if (clip == null) return;
+            if (clip == null || IsBoardExplicitlyDisabled) return;
             try
             {
                 int cid = clip.GetInstanceID();
@@ -8576,6 +8814,7 @@ namespace ItemForge
                 src.volume = safeVol;
                 src.spatialBlend = 0.2f;
                 src.Play();
+                ActiveSfxObjects.Add(go);
                 float rawDur = clip.length / safePitch;
                 float maxDur = Mathf.Min(rawDur, 1.15f);
                 if (ItemForgePlugin.Instance != null)
@@ -8595,9 +8834,14 @@ namespace ItemForge
             {
                 float fade = Mathf.Min(0.22f, maxDur * 0.35f);
                 float hold = Mathf.Max(0.05f, maxDur - fade);
-                yield return new WaitForSecondsRealtime(hold);
+                float elapsed = 0f;
+                while (elapsed < hold && src != null && go != null && !IsBoardExplicitlyDisabled)
+                {
+                    elapsed += Time.unscaledDeltaTime;
+                    yield return null;
+                }
                 float t = 0f;
-                while (t < fade && src != null && go != null)
+                while (t < fade && src != null && go != null && !IsBoardExplicitlyDisabled)
                 {
                     t += Time.unscaledDeltaTime;
                     src.volume = Mathf.Lerp(startVol, 0f, Mathf.Clamp01(t / Mathf.Max(0.01f, fade)));
@@ -8608,6 +8852,7 @@ namespace ItemForge
             }
             finally
             {
+                ActiveSfxObjects.Remove(go);
                 _activeSfxCount = Mathf.Max(0, _activeSfxCount - 1);
             }
         }
@@ -8770,6 +9015,7 @@ namespace ItemForge
         {
             var root = new GameObject("Forge_Meteor3D");
             root.transform.position = startPos;
+            AttachToBoardWorld(root);
             var rock1 = MakePart(PrimitiveType.Cube, root.transform, Vector3.zero, new Vector3(1.6f, 1.5f, 1.7f), new Color(0.28f, 0.12f, 0.09f), false);
             rock1.transform.localRotation = Quaternion.Euler(25f, 40f, 15f);
             var rock2 = MakePart(PrimitiveType.Sphere, root.transform, new Vector3(0.2f, -0.1f, 0.1f), new Vector3(1.9f, 1.75f, 1.85f), new Color(0.95f, 0.30f, 0.04f), true);
@@ -8810,6 +9056,7 @@ namespace ItemForge
         {
             var root = new GameObject("Forge_BoxingPunch3D");
             root.transform.position = startPos;
+            AttachToBoardWorld(root);
             var dir = targetPos - startPos;
             if (dir.sqrMagnitude > 0.01f) root.transform.rotation = Quaternion.LookRotation(dir.normalized);
             Color red = new Color(0.92f, 0.16f, 0.14f);
@@ -8856,6 +9103,7 @@ namespace ItemForge
         {
             var root = new GameObject("Forge_BoardMine3D");
             root.transform.position = worldPos + Vector3.up * 0.14f;
+            AttachToBoardWorld(root);
             MakePart(PrimitiveType.Cylinder, root.transform, Vector3.zero, new Vector3(0.95f, 0.12f, 0.95f), new Color(0.16f, 0.17f, 0.20f), false);
             MakePart(PrimitiveType.Cylinder, root.transform, new Vector3(0f, 0.08f, 0f), new Vector3(0.55f, 0.08f, 0.55f), new Color(0.32f, 0.34f, 0.38f), false);
             var blink = MakePart(PrimitiveType.Sphere, root.transform, new Vector3(0f, 0.19f, 0f), new Vector3(0.22f, 0.22f, 0.22f), new Color(1f, 0.14f, 0.12f), true);
@@ -8965,6 +9213,7 @@ namespace ItemForge
         {
             var root = new GameObject("Forge_TollGate3D");
             root.transform.position = worldPos + Vector3.up * 0.1f;
+            AttachToBoardWorld(root);
             Color gold = new Color(1f, 0.78f, 0.12f);
             Color red = new Color(0.92f, 0.18f, 0.14f);
             MakePart(PrimitiveType.Cylinder, root.transform, new Vector3(-0.75f, 0.65f, 0f), new Vector3(0.18f, 0.65f, 0.18f), gold, false);
@@ -10972,19 +11221,46 @@ namespace ItemForge
             return maxSteps;
         }
 
-        /// <summary>X07 + X08: 异步等待原生 ActionSpawnGoal 播完再交还镜头与回合控制，且仅房主权威派发</summary>
+        /// <summary>X07 + X08: 异步等待原生 ActionSpawnGoal 播完再交还镜头与回合控制，且仅房主权威派发（兼容创意工坊自定义镜头与假宝箱地图）</summary>
         private static IEnumerator CoMoveGoal(BoardPlayer self, List<BoardPlayer> others)
         {
             var board = GameManager.Board;
             if (board == null) yield break;
+            int epoch = BoardNavigationHelper.TurnActionEpoch;
             int fxGen = BoardNavigationHelper.BeginAsyncEffect();
             try
             {
-                var targetPlayer = PickConditionTarget(self, others, "leader", "move_goal") ?? self;
-                int goalIdx = 0;
-                try { goalIdx = board.ClosestGoalIndex(targetPlayer); } catch { goalIdx = 0; }
-                if (board.GoalNode == null || goalIdx < 0 || goalIdx >= board.GoalNode.Length) goalIdx = 0;
-                BoardNode oldNode = (board.GoalNode != null && goalIdx < board.GoalNode.Length) ? board.GoalNode[goalIdx] : null;
+                // 立即从 GlobalZoom(2.25x/62°) 恢复地图正常镜头倍率，避免 ActionSpawnGoal 始终拉远不拉回
+                BoardCameraDirector.RestoreDefaultZoom(board);
+
+                bool hasGoalSlots = board.GoalNode != null && board.GoalNode.Length > 0;
+                int goalIdx = -1;
+                BoardNode oldNode = null;
+                if (hasGoalSlots)
+                {
+                    var targetPlayer = PickConditionTarget(self, others, "leader", "move_goal") ?? self;
+                    try { goalIdx = board.ClosestGoalIndex(targetPlayer); } catch { goalIdx = 0; }
+                    if (goalIdx < 0 || goalIdx >= board.GoalNode.Length || board.GoalNode[goalIdx] == null)
+                    {
+                        goalIdx = -1;
+                        for (int gi = 0; gi < board.GoalNode.Length; gi++)
+                        {
+                            if (board.GoalNode[gi] != null) { goalIdx = gi; break; }
+                        }
+                    }
+                    if (goalIdx >= 0 && goalIdx < board.GoalNode.Length)
+                        oldNode = board.GoalNode[goalIdx];
+                }
+
+                if (oldNode == null && !board.areFakeChestsActive)
+                {
+                    NativeAssetVault.ShowBanner("本图暂无可移动的宝箱!", LargeTextType.Neutral, 2.0f);
+                    if (self != null)
+                        NativeAssetVault.PopWorldText(self, "本图无宝箱可搬!", WorldTextType.Static, 1.8f);
+                    yield return new WaitForSecondsRealtime(0.25f);
+                    yield break;
+                }
+                if (goalIdx < 0) goalIdx = 0;
 
                 NativeAssetVault.EnsureHarvested();
                 NativeAssetVault.PlayClip(NativeAssetVault.WooshClip ?? (self != null ? self.blinkClip : null), self != null ? self.MidPoint : Vector3.zero, 1.25f, 1.0f);
@@ -10992,18 +11268,19 @@ namespace ItemForge
                 if (ZP.Net.NetSystem.IsServer)
                     board.SpawnNewGoal(goalIdx);
 
-                // P2-3: 假宝箱地图 (areFakeChestsActive) 会跑 ActionShellGame 较长动画，放宽等待至 15 秒避免提前误报
-                yield return new WaitForSecondsRealtime(0.25f);
+                // 客机留 0.55s 窗口等待房主原生 ActionSpawnGoal/ActionShellGame RPC 抵达，避免高延迟提前收尾
+                yield return new WaitForSecondsRealtime(ZP.Net.NetSystem.IsServer ? 0.25f : 0.55f);
                 if (fxGen != BoardNavigationHelper.SessionGeneration) yield break;
+                float maxWait = board.areFakeChestsActive ? 35f : 20f;
                 float waited = 0f;
-                while (board != null && fxGen == BoardNavigationHelper.SessionGeneration && (board.QueuedActionsCount > 0 || board.CurActionType != BoardActionType.NoAction) && waited < 15f)
+                while (board != null && fxGen == BoardNavigationHelper.SessionGeneration && (board.QueuedActionsCount > 0 || board.CurActionType != BoardActionType.NoAction) && waited < maxWait)
                 {
                     waited += Time.unscaledDeltaTime;
                     yield return null;
                 }
                 if (fxGen != BoardNavigationHelper.SessionGeneration) yield break;
 
-                BoardNode newNode = (board != null && board.GoalNode != null && goalIdx < board.GoalNode.Length) ? board.GoalNode[goalIdx] : null;
+                BoardNode newNode = (board != null && board.GoalNode != null && goalIdx >= 0 && goalIdx < board.GoalNode.Length) ? board.GoalNode[goalIdx] : null;
                 bool actuallyMoved = oldNode == null || newNode == null || oldNode != newNode;
                 NativeAssetVault.ShowBanner(
                     actuallyMoved ? "宝箱乾坤大挪移! 真宝箱已瞬间搬家!" : "本图无其他候选宝箱点，宝箱已就地刷新!",
@@ -11011,8 +11288,13 @@ namespace ItemForge
                     2.2f
                 );
                 if (self != null)
+                {
                     NativeAssetVault.PopWorldText(self, actuallyMoved ? "宝箱大搬家!" : "宝箱就地刷新!", WorldTextType.GiveGold, 2.0f);
-                yield return new WaitForSecondsRealtime(0.35f);
+                    if (board != null && board.CurPlayer == self && epoch == BoardNavigationHelper.TurnActionEpoch &&
+                        self.LocalHealth > 0 && self.PlayerState != BoardPlayerState.Dead && self.PlayerState != BoardPlayerState.Dying)
+                        BoardCameraDirector.RestoreDefaultCamera(board, self.transform);
+                }
+                yield return new WaitForSecondsRealtime(0.25f);
             }
             finally
             {
@@ -11038,12 +11320,7 @@ namespace ItemForge
                 if (player.diceEffect != null) player.diceEffect.gameObject.SetActive(false);
                 // P0-01: 配合 SetCustomFlight 阻止 BoardPlayer.Update 在第 2 帧把 MoveArc 瞬移切回 Idle 提前 EndTurn
                 player.SetState(BoardPlayerState.MoveArc, false);
-                if (board.Camera != null)
-                {
-                    board.Camera.SetTrackedObject(player.transform, Vector3.zero);
-                    board.Camera.TargetDistanceScale = 1.15f;
-                    board.Camera.TargetCameraAngle = 45f;
-                }
+                BoardCameraDirector.FocusRelative(board, player.transform, 1.15f, 0f);
                 NativeAssetVault.PopWorldText(player, "倒车请注意! 倒走 " + steps + " 格!", WorldTextType.Damage, 2.0f);
 
                 BoardNode cur = player.CurrentNode;
@@ -11189,6 +11466,11 @@ namespace ItemForge
                 BoardNavigationHelper.SetCustomFlight(player, false);
                 BoardNavigationHelper.SetReverseWalking(player, false);
                 BoardNavigationHelper.EndAsyncEffectScoped(fxGen);
+                if (!abortedByDeath && board != null && board.CurPlayer == player && epoch == BoardNavigationHelper.TurnActionEpoch &&
+                    player != null && player.LocalHealth > 0 && player.PlayerState != BoardPlayerState.Dead && player.PlayerState != BoardPlayerState.Dying)
+                {
+                    BoardCameraDirector.RestoreDefaultCamera(board, player.transform);
+                }
                 if (abortedByDeath && ZP.Net.NetSystem.IsServer && board != null && board.CurPlayer == player && epoch == BoardNavigationHelper.TurnActionEpoch)
                 {
                     ItemForgePlugin.RunFX(ForgeAimSession.CoRecoverDeadTurnOwner(player, epoch));
@@ -11391,12 +11673,7 @@ namespace ItemForge
             try
             {
                 var board = GameManager.Board;
-                if (board != null && board.Camera != null)
-                {
-                    board.Camera.SetTrackedObject(self.transform, Vector3.zero);
-                    board.Camera.TargetDistanceScale = 1.25f;
-                    board.Camera.TargetCameraAngle = 48f;
-                }
+                BoardCameraDirector.FocusRelative(board, self.transform, 1.25f, 3f);
                 NativeAssetVault.EnsureHarvested();
                 wheel = ChaosVisuals.BuildChaosWheelModel(self.transform);
                 NativeAssetVault.PlayClip(NativeAssetVault.FuseClip, self.MidPoint, 1.3f, 0.9f);
@@ -11559,12 +11836,7 @@ namespace ItemForge
             try
             {
                 var board = GameManager.Board;
-                if (board != null && board.Camera != null)
-                {
-                    board.Camera.SetTrackedObject(self.transform, Vector3.zero);
-                    board.Camera.TargetDistanceScale = 1.0f;
-                    board.Camera.TargetCameraAngle = 44f;
-                }
+                BoardCameraDirector.FocusRelative(board, self.transform, 1.0f, -1f);
                 NativeAssetVault.EnsureHarvested();
                 wheel = ChaosVisuals.BuildRevolverCylinderModel(self.transform);
                 NativeAssetVault.PlayClip(NativeAssetVault.FuseClip, self.MidPoint, 1.25f, 0.85f);
@@ -11753,12 +12025,7 @@ namespace ItemForge
             try
             {
                 var board = GameManager.Board;
-                if (board != null && board.Camera != null)
-                {
-                    board.Camera.SetTrackedObject(target.transform, Vector3.zero);
-                    board.Camera.TargetDistanceScale = 1.35f;
-                    board.Camera.TargetCameraAngle = 48f;
-                }
+                BoardCameraDirector.FocusRelative(board, target.transform, 1.35f, 3f);
                 booster = ChaosVisuals.BuildRocketBoosterModel(target.transform);
                 // P0-01: 配合 SetCustomFlight 避免次帧 MoveArc 残值瞬移
                 target.SetState(BoardPlayerState.MoveArc, false);
@@ -11833,12 +12100,7 @@ namespace ItemForge
             try
             {
                 var board = GameManager.Board;
-                if (board != null && board.Camera != null)
-                {
-                    board.Camera.SetTrackedObject(target.transform, Vector3.zero);
-                    board.Camera.TargetDistanceScale = 1.25f;
-                    board.Camera.TargetCameraAngle = 48f;
-                }
+                BoardCameraDirector.FocusRelative(board, target.transform, 1.25f, 3f);
                 NativeAssetVault.EnsureHarvested();
                 var impactPos = target.transform.position;
                 ring = NativeAssetVault.SpawnGroundTargeter(impactPos);
@@ -11893,12 +12155,7 @@ namespace ItemForge
             try
             {
                 var board = GameManager.Board;
-                if (board != null && board.Camera != null)
-                {
-                    board.Camera.SetTrackedObject(target.transform, Vector3.zero);
-                    board.Camera.TargetDistanceScale = 1.12f;
-                    board.Camera.TargetCameraAngle = 45f;
-                }
+                BoardCameraDirector.FocusRelative(board, target.transform, 1.12f, 0f);
                 NativeAssetVault.EnsureHarvested();
                 Vector3 hitPos = target.MidPoint;
                 Vector3 dir = source != null ? (target.transform.position - source.transform.position) : Vector3.forward;
@@ -11949,12 +12206,7 @@ namespace ItemForge
             try
             {
                 var board = GameManager.Board;
-                if (board != null && board.Camera != null)
-                {
-                    board.Camera.SetTrackedObject(target.transform, Vector3.zero);
-                    board.Camera.TargetDistanceScale = 1.35f;
-                    board.Camera.TargetCameraAngle = 50f;
-                }
+                BoardCameraDirector.FocusRelative(board, target.transform, 1.35f, 5f);
                 NativeAssetVault.EnsureHarvested();
                 NativeAssetVault.PlayClip(NativeAssetVault.SwingClip, target.MidPoint, 1.1f, 0.95f);
                 NativeAssetVault.SpawnImpact(target.MidPoint, 0.95f);
@@ -12014,12 +12266,7 @@ namespace ItemForge
             {
                 BoardNode lastNode = null;
                 var board = GameManager.Board;
-                if (board != null && board.Camera != null)
-                {
-                    board.Camera.SetTrackedObject(target.transform, Vector3.zero);
-                    board.Camera.TargetDistanceScale = 1.3f;
-                    board.Camera.TargetCameraAngle = 48f;
-                }
+                BoardCameraDirector.FocusRelative(board, target.transform, 1.3f, 3f);
                 NativeAssetVault.EnsureHarvested();
                 var boingDef = EffectDefenseHelper.ApplyDefense(EffectCategory.DisplacementWithDamage, source, target, source != null ? source.transform.position : target.transform.position, 16f);
                 if (boingDef.Outcome != DefenseOutcome.Proceed)
@@ -12152,12 +12399,7 @@ namespace ItemForge
             try
             {
                 var board = GameManager.Board;
-                if (board != null && board.Camera != null)
-                {
-                    board.Camera.SetTrackedObject(self.transform, Vector3.zero);
-                    board.Camera.TargetDistanceScale = 1.0f;
-                    board.Camera.TargetCameraAngle = 44f;
-                }
+                BoardCameraDirector.FocusRelative(board, self.transform, 1.0f, -1f);
                 NativeAssetVault.EnsureHarvested();
                 cyl = ChaosVisuals.BuildRevolverCylinderModel(self.transform);
                 NativeAssetVault.PlayClip(NativeAssetVault.FuseClip, self.MidPoint, 1.15f, 0.9f);

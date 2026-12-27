@@ -161,6 +161,54 @@ internal static class ItemForgeCoreTestRunner
         Assert(Math.Abs(TurnControlState.ComputeScaledRealDelay(1.8f, 2f) - 0.9f) < 0.001f, "ScaledRealDelay at 2x DoubleTime becomes 0.9s");
         Assert(Math.Abs(TurnControlState.ComputeScaledRealDelay(1.8f, 0f) - 1.8f) < 0.001f, "ScaledRealDelay when paused clamps to 1x");
         Assert(Math.Abs(TurnControlState.ComputeScaledRealDelay(1.8f, 4f) - 0.9f) < 0.001f, "ScaledRealDelay at 4x clamps at 2x");
+
+        // move_goal / ActionSpawnGoal FinishedPlacingChest empty-stack deadlock guard:
+        // Only run native CurPlayer.FinishCurrentInteraction() when CurPlayer exists AND is in an active interaction session
+        Assert(TurnControlState.ShouldRunFinishedPlacingChestFinishInteraction(true, true), "FinishedPlacingChest runs native FinishCurrentInteraction during real TrophyInteraction");
+        Assert(!TurnControlState.ShouldRunFinishedPlacingChestFinishInteraction(true, false), "FinishedPlacingChest skips FinishCurrentInteraction during pre-roll move_goal (empty stack)");
+        Assert(!TurnControlState.ShouldRunFinishedPlacingChestFinishInteraction(false, false), "FinishedPlacingChest skips FinishCurrentInteraction when CurPlayer is null");
+        Assert(!TurnControlState.ShouldRunFinishedPlacingChestFinishInteraction(false, true), "FinishedPlacingChest skips FinishCurrentInteraction when CurPlayer is null even if flag true");
+
+        // Board-world 3D visual containment (TollGate / Mine / Landlord / RoamingShop never leak into Minigames)
+        Assert(TurnControlState.ShouldShowBoardWorldVisuals(true, false, false), "Board world visuals shown during active board play");
+        Assert(!TurnControlState.ShouldShowBoardWorldVisuals(true, true, false), "Board world visuals hidden inside minigames");
+        Assert(!TurnControlState.ShouldShowBoardWorldVisuals(true, false, true), "Board world visuals hidden when DisableBoard called");
+        Assert(!TurnControlState.ShouldShowBoardWorldVisuals(false, false, false), "Board world visuals hidden outside active board mode");
+
+        // Workshop map custom camera defaults preservation (supports up to 88° top-down Workshop cameras while rejecting >=1.8x overview zoom)
+        float camDist;
+        float camAngle;
+        TurnControlState.NormalizeBoardCameraDefaults(0.85f, 37.5f, 1f, 45f, out camDist, out camAngle);
+        Assert(Math.Abs(camDist - 0.85f) < 0.001f && Math.Abs(camAngle - 37.5f) < 0.001f, "Vanilla 0.85x/37.5deg camera defaults preserved");
+        TurnControlState.NormalizeBoardCameraDefaults(1.25f, 72f, 1f, 45f, out camDist, out camAngle);
+        Assert(Math.Abs(camDist - 1.25f) < 0.001f && Math.Abs(camAngle - 72f) < 0.001f, "Workshop 1.25x/72deg top-down camera defaults preserved");
+        TurnControlState.NormalizeBoardCameraDefaults(2.25f, 62f, 0.9f, 52f, out camDist, out camAngle);
+        Assert(Math.Abs(camDist - 0.9f) < 0.001f && Math.Abs(camAngle - 62f) < 0.001f, "Zoomed-out 2.25x overview distance falls back to saved 0.9x");
+        TurnControlState.NormalizeBoardCameraDefaults(0f, 5f, 0f, 5f, out camDist, out camAngle);
+        Assert(Math.Abs(camDist - 1f) < 0.001f && Math.Abs(camAngle - 45f) < 0.001f, "Invalid zero camera defaults fall back safely to 1x/45deg");
+
+        // Workshop-safe relative focus & overview camera calculations (never slam steep Workshop maps down to 45deg)
+        TurnControlState.ComputeRelativeFocusCamera(1.0f, 45f, 1.15f, 3f, out camDist, out camAngle);
+        Assert(Math.Abs(camDist - 1.15f) < 0.001f && Math.Abs(camAngle - 48f) < 0.001f, "Official 1.0x/45deg relative focus matches 1.15x/48deg");
+        TurnControlState.ComputeRelativeFocusCamera(1.1f, 78f, 1.15f, 3f, out camDist, out camAngle);
+        Assert(Math.Abs(camDist - 1.265f) < 0.001f && Math.Abs(camAngle - 81f) < 0.001f, "Workshop 78deg map preserves steep top-down focus at 81deg");
+        TurnControlState.ComputeRelativeFocusCamera(1.0f, 86f, 1.35f, 5f, out camDist, out camAngle);
+        Assert(Math.Abs(camAngle - 88f) < 0.001f, "Relative focus angle clamps safely at 88deg");
+        TurnControlState.ComputeOverviewCamera(1.0f, 45f, 2.25f, 62f, out camDist, out camAngle);
+        Assert(Math.Abs(camDist - 2.25f) < 0.001f && Math.Abs(camAngle - 62f) < 0.001f, "Official 45deg overview zooms to 2.25x/62deg");
+        TurnControlState.ComputeOverviewCamera(1.0f, 80f, 2.25f, 62f, out camDist, out camAngle);
+        Assert(Math.Abs(camDist - 2.25f) < 0.001f && Math.Abs(camAngle - 80f) < 0.001f, "Workshop 80deg overview never tilts shallower to 62deg");
+
+        // Fake-chest interaction lease extension (prevents ActionShellGame + ActionSpawnGoal from prematurely dropping EndInteractionSession guard)
+        Assert(TurnControlState.ShouldKeepInteractionLeaseWaiting(true, false, 40f, 45f, 90f), "Interaction lease waits up to 45s when idle");
+        Assert(!TurnControlState.ShouldKeepInteractionLeaseWaiting(true, false, 46f, 45f, 90f), "Interaction lease expires after 45s when no BoardAction is busy");
+        Assert(TurnControlState.ShouldKeepInteractionLeaseWaiting(true, true, 65f, 45f, 90f), "Interaction lease extends to 90s while ActionShellGame/ActionSpawnGoal runs");
+        Assert(!TurnControlState.ShouldKeepInteractionLeaseWaiting(true, true, 91f, 45f, 90f), "Interaction lease still bounds at 90s max");
+        Assert(!TurnControlState.ShouldKeepInteractionLeaseWaiting(false, true, 5f, 45f, 90f), "Interaction lease stops immediately once interaction stack exits");
+
+        // PummelAwards DisableBoard(enablePlayers=true) player visual suspension
+        Assert(TurnControlState.ShouldSuspendPlayerStatusVisuals(true), "DisableBoard(enablePlayers=true) suspends custom player status visuals for PummelAwards");
+        Assert(!TurnControlState.ShouldSuspendPlayerStatusVisuals(false), "DisableBoard(enablePlayers=false) keeps standard minigame player deactivation path");
     }
 
     private static void TestStatusCatalogInvariants()

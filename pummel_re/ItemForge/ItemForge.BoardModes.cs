@@ -166,7 +166,7 @@ namespace ItemForge
             ShopStocks.Clear();
         }
 
-        private static void ClosePrompt()
+        internal static void ClosePrompt()
         {
             _promptMode = PromptMode.None;
             _promptPlayer = null;
@@ -310,6 +310,7 @@ namespace ItemForge
 
             var root = new GameObject("ForgeLandlord_" + rec.nodeId);
             root.transform.position = node.transform.position + Vector3.up * 0.06f;
+            ChaosVisuals.AttachToBoardWorld(root);
 
             // 1. 领地光环边框（8 段贴地亮条）
             int segs = 8;
@@ -382,6 +383,7 @@ namespace ItemForge
 
             var root = new GameObject("ForgeRoamingShop_" + _shopNodeId);
             root.transform.position = node.transform.position + Vector3.up * 0.06f;
+            ChaosVisuals.AttachToBoardWorld(root);
 
             // 紫金底座光环
             for (int i = 0; i < 8; i++)

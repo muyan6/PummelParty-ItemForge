@@ -319,6 +319,118 @@ namespace ItemForge
             return baseSeconds / scale;
         }
 
+        /// <summary>
+        /// Vanilla ActionSpawnGoal unconditionally queues SimpleBoardAction.FinishedPlacingChest,
+        /// which pops CurPlayer.m_interactionSessionStack without checking whether an interaction is active.
+        /// Only when CurPlayer exists AND is genuinely inside an interaction session (e.g. TrophyInteraction)
+        /// should FinishCurrentInteraction() run; otherwise FinishCurrentAction() must run directly to avoid
+        /// an infinite exception deadlock on move_goal!
+        /// </summary>
+        public static bool ShouldRunFinishedPlacingChestFinishInteraction(bool hasCurPlayer, bool isInInteractionSession)
+        {
+            return hasCurPlayer && isInInteractionSession;
+        }
+
+        /// <summary>
+        /// Controls visibility and ticking of all ItemForge board-world 3D props (toll gates, mines,
+        /// landlord halos/flags, roaming shop stalls, ground VFX). Because Pummel Party loads minigames
+        /// additively while hiding board objects via DisableBoard, all custom world props must stay hidden
+        /// whenever outside active board play, inside a minigame, or explicitly disabled by DisableBoard.
+        /// </summary>
+        public static bool ShouldShowBoardWorldVisuals(bool isActiveBoardMode, bool isInMinigame, bool isBoardDisabled)
+        {
+            return isActiveBoardMode && !isInMinigame && !isBoardDisabled;
+        }
+
+        /// <summary>
+        /// Captures map-specific camera defaults (supporting both official 37.5°/45° maps and top-down
+        /// Workshop BoardModCameraSettings up to 88°), while ignoring zoomed-out overview/aim presets (>=1.8x).
+        /// </summary>
+        public static void NormalizeBoardCameraDefaults(
+            float candidateDist,
+            float candidateAngle,
+            float fallbackDist,
+            float fallbackAngle,
+            out float outDist,
+            out float outAngle)
+        {
+            outDist = (candidateDist > 0.2f && candidateDist < 1.8f)
+                ? candidateDist
+                : (fallbackDist > 0.2f && fallbackDist < 1.8f ? fallbackDist : 1f);
+            outAngle = (candidateAngle > 10f && candidateAngle <= 88f)
+                ? candidateAngle
+                : (fallbackAngle > 10f && fallbackAngle <= 88f ? fallbackAngle : 45f);
+        }
+
+        /// <summary>
+        /// Computes a focus camera relative to the map's saved defaults so Workshop maps with steep/shallow
+        /// custom camera angles never get slammed to hardcoded 45°/48°.
+        /// </summary>
+        public static void ComputeRelativeFocusCamera(
+            float defaultDist,
+            float defaultAngle,
+            float distMultiplier,
+            float angleDelta,
+            out float outDist,
+            out float outAngle)
+        {
+            float baseDist = (defaultDist > 0.2f && defaultDist < 1.8f) ? defaultDist : 1f;
+            float baseAngle = (defaultAngle > 10f && defaultAngle <= 88f) ? defaultAngle : 45f;
+            float mul = distMultiplier > 0.2f ? distMultiplier : 1f;
+            float d = baseDist * mul;
+            outDist = d < 0.55f ? 0.55f : (d > 2.6f ? 2.6f : d);
+            float a = baseAngle + angleDelta;
+            outAngle = a < 15f ? 15f : (a > 88f ? 88f : a);
+        }
+
+        /// <summary>
+        /// Computes an overview camera that zooms out relative to the map's base distance and never tilts
+        /// shallower than the map's own default angle (e.g. an 80° top-down Workshop map stays >= 80°).
+        /// </summary>
+        public static void ComputeOverviewCamera(
+            float defaultDist,
+            float defaultAngle,
+            float overviewDistMultiplier,
+            float minOverviewAngle,
+            out float outDist,
+            out float outAngle)
+        {
+            float baseDist = (defaultDist > 0.2f && defaultDist < 1.8f) ? defaultDist : 1f;
+            float baseAngle = (defaultAngle > 10f && defaultAngle <= 88f) ? defaultAngle : 45f;
+            float d = baseDist * (overviewDistMultiplier > 1f ? overviewDistMultiplier : 2.25f);
+            outDist = d < 1.5f ? 1.5f : (d > 3.2f ? 3.2f : d);
+            float a = baseAngle > minOverviewAngle ? baseAngle : minOverviewAngle;
+            outAngle = a < 15f ? 15f : (a > 88f ? 88f : a);
+        }
+
+        /// <summary>
+        /// Keeps ItemForge's interaction lease alive while an interaction session is running, extending the
+        /// wait budget when a native BoardAction (e.g. Fake Chests ActionShellGame + ActionSpawnGoal) is
+        /// actively animating so EndInteractionSession is never prematurely unguarded.
+        /// </summary>
+        public static bool ShouldKeepInteractionLeaseWaiting(
+            bool isInInteractionSession,
+            bool isBoardActionBusy,
+            float elapsedSec,
+            float baseTimeoutSec,
+            float extendedTimeoutSec)
+        {
+            if (!isInInteractionSession) return false;
+            float limit = isBoardActionBusy
+                ? (extendedTimeoutSec > baseTimeoutSec ? extendedTimeoutSec : baseTimeoutSec)
+                : baseTimeoutSec;
+            return elapsedSec < limit;
+        }
+
+        /// <summary>
+        /// When DisableBoard(enablePlayers=true) runs (PummelAwards podium), BoardPlayers stay active so
+        /// custom player-attached 3D status props/mesh hides/scales must be suspended to prevent awards-stage leaks.
+        /// </summary>
+        public static bool ShouldSuspendPlayerStatusVisuals(bool enablePlayersInDisableBoard)
+        {
+            return enablePlayersInDisableBoard;
+        }
+
         public static int EvaluateRevivePreKillState(int prevState, bool isCurTurnPreRoll)
         {
             if (prevState == STATE_ITEM_USING

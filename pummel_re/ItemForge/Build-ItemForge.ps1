@@ -180,7 +180,28 @@ if ($mainSrc -match '_gameSpeed\s*=\s*(?:baseScale|GetDefaultBoardTimeScale\s*\(
 if ($mainSrc -notmatch 'ResolveSandboxTimeScaleOverride\(\s*_sandboxSessionActive,') {
     throw '[StaticGate] ItemForgePlugin.Update must gate Time.timeScale writes via TurnControlState.ResolveSandboxTimeScaleOverride(_sandboxSessionActive, ...)'
 }
+if ($mainSrc -notmatch 'typeof\(Patch_GameBoardController_DisableBoard\)' -or $mainSrc -notmatch 'typeof\(Patch_GameBoardController_DoActionSimple\)' -or $mainSrc -notmatch 'typeof\(Patch_BoardPlayer_FinishCurrentInteraction\)') {
+    throw '[StaticGate] DisableBoard, DoActionSimple, and FinishCurrentInteraction patches must all be registered in patchTypes'
+}
+if ($mainSrc -notmatch 'BuildTollGateModel\([\s\S]{0,300}AttachToBoardWorld' -or $mainSrc -notmatch 'BuildMineModel\([\s\S]{0,300}AttachToBoardWorld') {
+    throw '[StaticGate] BuildTollGateModel and BuildMineModel must attach visuals to BoardPropsRoot so they never leak into minigames'
+}
+if ($mainSrc -notmatch 'internal static void RestoreTurnStateOnly\((?:(?!internal static void )[\s\S]){0,3500}ui\.ShowBoardControls\(\)') {
+    throw '[StaticGate] RestoreTurnStateOnly must restore ui.ShowBoardControls() after ActionSpawnGoal HideBoardControls()'
+}
+if ($mainSrc -match 'TargetCameraAngle\s*=\s*\d') {
+    throw '[StaticGate] Direct hardcoded TargetCameraAngle assignments are forbidden (must route through BoardCameraDirector relative/default helpers for Workshop maps)'
+}
+if ($mainSrc -notmatch 'class Patch_GameBoardController_DisableBoard[\s\S]{0,900}StopAllCustomSfx\(\)[\s\S]{0,300}ResetAsyncState\(\)[\s\S]{0,300}BoardModesManager\.ClosePrompt\(\)[\s\S]{0,300}SuspendPlayerStatusVisuals') {
+    throw '[StaticGate] DisableBoard hook must clean up custom SFX, async state, BoardModes prompts, and PummelAwards player status visuals'
+}
+if ($mainSrc -notmatch 'ShouldKeepInteractionLeaseWaiting\(') {
+    throw '[StaticGate] CoTriggerTileArrival must extend interaction lease while native BoardActions (ActionShellGame/ActionSpawnGoal) run'
+}
 $boardModesSrc = Get-Content (Join-Path $scriptDir 'ItemForge.BoardModes.cs') -Raw -Encoding UTF8
+if ($boardModesSrc -notmatch 'ForgeLandlord_[\s\S]{0,250}AttachToBoardWorld' -or $boardModesSrc -notmatch 'ForgeRoamingShop_[\s\S]{0,250}AttachToBoardWorld') {
+    throw '[StaticGate] BoardModes Landlord and RoamingShop visuals must attach to BoardPropsRoot so they never leak into minigames'
+}
 if ($boardModesSrc -notmatch 'int goldBeforeRent\s*=\s*cur\.Gold') {
     throw '[StaticGate] BoardModesManager must snapshot goldBeforeRent before RemoveGold to prevent Host/Guest buyout desync'
 }
