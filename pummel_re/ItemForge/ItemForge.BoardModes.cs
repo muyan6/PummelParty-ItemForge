@@ -39,6 +39,8 @@ namespace ItemForge
         public bool landlordEnabled;
         public bool roamingShopEnabled;
         public int completedTurnEpoch = -1;
+        public bool turnCompleted;
+        public short completedActorGid = -1;
         public List<LandlordTileRecord> tiles = new List<LandlordTileRecord>();
         public RoamingShopSaveRecord shop = null;
         public short rentPayerGid = -1;
@@ -96,8 +98,8 @@ namespace ItemForge
         private static readonly System.Reflection.FieldInfo F_BoardCurrentAction = HarmonyLib.AccessTools.Field(typeof(GameBoardController), "currentAction");
         private static readonly System.Reflection.FieldInfo F_BoardWeaponNodes = HarmonyLib.AccessTools.Field(typeof(GameBoardController), "weaponNodes");
 
-        // EndTurn 无死锁暂停门控与交互弹窗状态
-        private static int _completedTurnEpoch = -1;
+        // EndTurn 无死锁暂停门控与交互弹窗状态（使用纯逻辑跨端锁步门控，彻底杜绝原生 ActionSimple(EndTurn) 误关客机买地框与换图 epoch 错位）
+        private static readonly BoardModesGateState EndTurnGate = new BoardModesGateState();
         private static int _promptTurnEpoch = -1;
         private static PromptMode _promptMode = PromptMode.None;
         private static BoardPlayer _promptPlayer;
@@ -151,7 +153,7 @@ namespace ItemForge
         internal static void ResetAll()
         {
             ClosePrompt();
-            _completedTurnEpoch = -1;
+            EndTurnGate.Reset();
             _lastSyncedBoardId = -1;
             _hasHostConfig = false;
             _hostLandlordEnabled = false;
@@ -445,7 +447,7 @@ namespace ItemForge
             {
                 bool needSync = false;
                 int bid = board.GetInstanceID();
-                if (_lastSyncedBoardId != bid)
+                if (_lastSyncedBoardId != bid || board.CurTurnNum <= 1)
                 {
                     _lastSyncedBoardId = bid;
                     needSync = true;
@@ -582,11 +584,12 @@ namespace ItemForge
             int rentTileLevel = 0,
             int rentPaid = 0)
         {
-            _completedTurnEpoch = epoch;
+            EndTurnGate.MarkHostCompleted(epoch);
             if (ZP.Net.NetSystem.IsConnected)
             {
-                // 联机下客机在结构 Eligible 节点统一进入 WaitingHost 等候房主裁决；房主广播同步并下发权威 ActionSimple(EndTurn) 确保全房锁步结束回合
-                BroadcastSync(board, epoch, rentPayerGid, rentOwnerGid, rentOwnerName, rentTileLevel, rentPaid);
+                // 联机下客机在结构 Eligible 节点统一消费原生第 1 次 EndTurn 等候房主裁决；房主广播 turnCompleted=true 并下发第 2 次权威 ActionSimple(EndTurn) 锁步结束回合
+                short actorGid = board != null && board.CurPlayer != null ? TurnStatusManager.KeyOf(board.CurPlayer) : (short)-1;
+                BroadcastSync(board, epoch, rentPayerGid, rentOwnerGid, rentOwnerName, rentTileLevel, rentPaid, true, actorGid);
                 if (board != null && board.CurPlayer != null)
                     board.QueueAction(new ActionSimple(SimpleBoardAction.EndTurn));
                 return false;
@@ -640,51 +643,53 @@ namespace ItemForge
                 return true;
 
             int epoch = BoardNavigationHelper.TurnActionEpoch;
-            if (TurnStatusManager.IsCurrentTurnSkipped(epoch)) return true;
-            if (_completedTurnEpoch == epoch) return true;
-
-            // 联机防乱序死锁：仅当本地已处于弹窗/等待裁决态时，收到房主广播的权威 ActionSimple(EndTurn) 立即放行，
-            // 既防止吞掉回合结束，又不影响 ActionDoNodeEvent 首次触发的 ActionSimple(EndTurn) 正常进入买地/黑市判定！
-            if (_promptMode != PromptMode.None)
-            {
-                try
-                {
-                    var curAct = F_BoardCurrentAction != null ? F_BoardCurrentAction.GetValue(board) as ActionSimple : null;
-                    if (curAct != null && curAct.SimpleAction == SimpleBoardAction.EndTurn)
-                    {
-                        ForgeDiagnostics.Record("BoardModes", "Pass through authoritative ActionSimple(EndTurn) while prompt=" + _promptMode + " epoch=" + epoch);
-                        ClosePrompt();
-                        _completedTurnEpoch = epoch;
-                        return true;
-                    }
-                }
-                catch { }
-                return false;
-            }
-
+            bool isTurnSkipped = TurnStatusManager.IsCurrentTurnSkipped(epoch);
             var node = cur.CurrentNode;
             bool isAi = cur.GamePlayer != null && cur.GamePlayer.IsAI;
             short curGid = TurnStatusManager.KeyOf(cur);
 
             bool onShopNode = RoamingShopActive && _shopNodeId >= 0 && node.NodeID == _shopNodeId && HasUnsoldStock();
             bool onLandlordNode = !onShopNode && LandlordActive && IsEligibleLandlordNode(board, node);
+            bool isEligibleNode = onShopNode || onLandlordNode;
 
-            if (!onShopNode && !onLandlordNode)
+            bool isSimpleEndTurnAction = false;
+            try
             {
-                _completedTurnEpoch = epoch;
+                var curAct = F_BoardCurrentAction != null ? F_BoardCurrentAction.GetValue(board) as ActionSimple : null;
+                isSimpleEndTurnAction = curAct != null && curAct.SimpleAction == SimpleBoardAction.EndTurn;
+            }
+            catch { }
+
+            BoardModesEndTurnDecision decision = EndTurnGate.EvaluateEndTurn(
+                ZP.Net.NetSystem.IsServer,
+                epoch,
+                isTurnSkipped,
+                _promptMode != PromptMode.None,
+                _promptMode == PromptMode.WaitingHost,
+                isSimpleEndTurnAction,
+                isEligibleNode,
+                isAi
+            );
+
+            if (decision == BoardModesEndTurnDecision.AllowVanillaEndTurn)
+                return true;
+
+            if (decision == BoardModesEndTurnDecision.ClosePromptAndAllowEndTurn)
+            {
+                ForgeDiagnostics.Record("BoardModes", "Pass through host-authorized EndTurn prompt=" + _promptMode + " epoch=" + epoch);
+                ClosePrompt();
                 return true;
             }
 
-            // P0-2: 联机客机绝不读本地滞后 cur.Gold 或本地计时器 cur.ForceTurnEnd 擅自决定放行或暂停 EndTurn！
-            // 仅 AI（全房确定性静态属性）双方同步放行；人类玩家在候选节点一律进入 WaitingHost 等房主权威裁决。
-            if (!ZP.Net.NetSystem.IsServer)
+            if (decision == BoardModesEndTurnDecision.BlockAndKeepPrompt)
             {
-                if (isAi)
-                {
-                    _completedTurnEpoch = epoch;
-                    return true;
-                }
-                OpenPrompt(PromptMode.WaitingHost, cur, node, 4.5f, 0);
+                ForgeDiagnostics.Record("BoardModes", "Blocked duplicate/vanilla EndTurn while prompt=" + _promptMode + " simpleEnd=" + isSimpleEndTurnAction + " epoch=" + epoch);
+                return false;
+            }
+
+            if (decision == BoardModesEndTurnDecision.BlockAndEnterWaitingHost)
+            {
+                OpenPrompt(PromptMode.WaitingHost, cur, node, 16f, 0);
                 return false;
             }
 
@@ -696,7 +701,7 @@ namespace ItemForge
                 if (isAi)
                 {
                     ExecuteAiShopPurchase(board, cur);
-                    _completedTurnEpoch = epoch;
+                    EndTurnGate.MarkHostCompleted(epoch);
                     return true;
                 }
                 if (cur.ForceTurnEnd)
@@ -725,9 +730,9 @@ namespace ItemForge
                             if (tile.level < 3 && !cur.ForceTurnEnd && cur.Gold - aiUpCost >= 10)
                             {
                                 ServerApplyLandlordUpgrade(board, cur, tile);
-                                BroadcastSync(board, epoch);
+                                BroadcastSync(board, -1);
                             }
-                            _completedTurnEpoch = epoch;
+                            EndTurnGate.MarkHostCompleted(epoch);
                             return true;
                         }
                         if (tile.level >= 3 || cur.ForceTurnEnd)
@@ -761,8 +766,8 @@ namespace ItemForge
                             if (remGold - boCost >= 12)
                                 ServerApplyLandlordBuyout(board, cur, tile);
                         }
-                        BroadcastSync(board, epoch, curGid, tile.ownerGlobalId, tile.ownerName, tile.level, paid);
-                        _completedTurnEpoch = epoch;
+                        BroadcastSync(board, -1, curGid, tile.ownerGlobalId, tile.ownerName, tile.level, paid);
+                        EndTurnGate.MarkHostCompleted(epoch);
                         return true;
                     }
                     if (canBuyout && !cur.ForceTurnEnd)
@@ -780,9 +785,9 @@ namespace ItemForge
                         if (!cur.ForceTurnEnd && cur.Gold >= BUY_COST + 8)
                         {
                             ServerApplyLandlordBuy(board, cur, node);
-                            BroadcastSync(board, epoch);
+                            BroadcastSync(board, -1);
                         }
-                        _completedTurnEpoch = epoch;
+                        EndTurnGate.MarkHostCompleted(epoch);
                         return true;
                     }
                     if (cur.ForceTurnEnd || cur.Gold < BUY_COST)
@@ -792,7 +797,7 @@ namespace ItemForge
                 }
             }
 
-            _completedTurnEpoch = epoch;
+            EndTurnGate.MarkHostCompleted(epoch);
             return true;
         }
 
@@ -953,6 +958,10 @@ namespace ItemForge
                 PlayRentFeedback(actor, pkt.rentOwnerGid, pkt.rentOwnerName, pkt.rentTileLevel, pkt.rentPaid);
             PromptMode mode = (PromptMode)pkt.mode;
             if (mode == PromptMode.None || mode == PromptMode.WaitingHost) return;
+            // 若晚进图客机此前漏收首轮配置同步包，收到房主开窗包时立刻补齐本地模式开关，保证同回合原生 EndTurn 正确拦截
+            _hasHostConfig = true;
+            if (mode == PromptMode.RoamingShop) _hostRoamingShopEnabled = true;
+            else _hostLandlordEnabled = true;
             OpenPrompt(mode, actor, node, pkt.timeoutSec > 1f ? pkt.timeoutSec : 10f, pkt.rentPaid);
         }
 
@@ -1005,10 +1014,11 @@ namespace ItemForge
             }
 
             int epoch = BoardNavigationHelper.TurnActionEpoch;
-            _completedTurnEpoch = epoch;
+            short actorGid = actor != null ? TurnStatusManager.KeyOf(actor) : (board.CurPlayer != null ? TurnStatusManager.KeyOf(board.CurPlayer) : (short)-1);
+            EndTurnGate.MarkHostCompleted(epoch);
             ForgeDiagnostics.Record("BoardModes", "ServerCompletePrompt action=" + actionType + " param=" + param + " epoch=" + epoch);
             ClosePrompt();
-            BroadcastSync(board, epoch);
+            BroadcastSync(board, epoch, -1, -1, "", 0, 0, true, actorGid);
 
             if (board.CurPlayer != null)
                 board.QueueAction(new ActionSimple(SimpleBoardAction.EndTurn));
@@ -1029,10 +1039,11 @@ namespace ItemForge
 
             var board = GameManager.Board;
             bool epochChanged = _promptTurnEpoch != BoardNavigationHelper.TurnActionEpoch;
+            bool hostForceExpired = ZP.Net.NetSystem.IsServer && _promptPlayer != null && _promptPlayer.ForceTurnEnd;
             bool invalid = board == null || board.BoardState != GameBoardState.PlayTurns || _promptPlayer == null || board.CurPlayer != _promptPlayer ||
                            epochChanged ||
                            _promptPlayer.LocalHealth <= 0 || _promptPlayer.PlayerState == BoardPlayerState.Dead ||
-                           _promptPlayer.PlayerState == BoardPlayerState.Dying || _promptPlayer.ForceTurnEnd;
+                           _promptPlayer.PlayerState == BoardPlayerState.Dying || hostForceExpired;
 
             if (invalid || Time.unscaledTime >= _promptExpiresAt)
             {
@@ -1083,10 +1094,12 @@ namespace ItemForge
         {
             bool wasOpen = _promptMode != PromptMode.None;
             ClosePrompt();
-            _completedTurnEpoch = BoardNavigationHelper.TurnActionEpoch;
+            int localEpoch = BoardNavigationHelper.TurnActionEpoch;
+            EndTurnGate.MarkHostCompleted(localEpoch);
             if (wasOpen && ZP.Net.NetSystem.IsServer && board != null)
             {
-                BroadcastSync(board, _completedTurnEpoch);
+                short actorGid = board.CurPlayer != null ? TurnStatusManager.KeyOf(board.CurPlayer) : (short)-1;
+                BroadcastSync(board, localEpoch, -1, -1, "", 0, 0, true, actorGid);
                 if (board.CurPlayer != null && board.CurPlayer.PlayerState == BoardPlayerState.Idle && board.QueuedActionsCount == 0)
                     board.QueueAction(new ActionSimple(SimpleBoardAction.EndTurn));
             }
@@ -1305,14 +1318,19 @@ namespace ItemForge
             short rentOwnerGid = -1,
             string rentOwnerName = "",
             int rentTileLevel = 0,
-            int rentPaid = 0)
+            int rentPaid = 0,
+            bool turnCompleted = false,
+            short completedActorGid = -1)
         {
             if (board == null || !ZP.Net.NetSystem.IsServer) return;
+            bool isTurnDone = turnCompleted || completedEpoch >= 0;
             var pkt = new BoardModesSyncPacket
             {
                 landlordEnabled = LandlordActive,
                 roamingShopEnabled = RoamingShopActive,
-                completedTurnEpoch = completedEpoch,
+                completedTurnEpoch = isTurnDone ? completedEpoch : -1,
+                turnCompleted = isTurnDone,
+                completedActorGid = completedActorGid,
                 tiles = ExportLandlordTiles(),
                 shop = ExportRoamingShop(),
                 rentPayerGid = rentPayerGid,
@@ -1340,10 +1358,15 @@ namespace ItemForge
                     var payer = TurnStatusManager.FindByGlobalId(pkt.rentPayerGid);
                     PlayRentFeedback(payer, pkt.rentOwnerGid, pkt.rentOwnerName, pkt.rentTileLevel, pkt.rentPaid);
                 }
-                if (pkt.completedTurnEpoch >= 0)
+                bool hostTurnDone = pkt.turnCompleted || pkt.completedTurnEpoch >= 0;
+                if (hostTurnDone)
                 {
-                    _completedTurnEpoch = pkt.completedTurnEpoch;
-                    ClosePrompt();
+                    short curGid = board.CurPlayer != null ? TurnStatusManager.KeyOf(board.CurPlayer) : (short)-1;
+                    short promptGid = _promptPlayer != null ? TurnStatusManager.KeyOf(_promptPlayer) : (short)-1;
+                    bool matchesTurn = pkt.completedActorGid < 0 || pkt.completedActorGid == curGid || pkt.completedActorGid == promptGid;
+                    // 绝不把房主本地 TurnActionEpoch 写进客机！只按客机自己的 TurnActionEpoch 标记放行
+                    EndTurnGate.MarkGuestHostTurnCompleted(BoardNavigationHelper.TurnActionEpoch, matchesTurn);
+                    if (matchesTurn) ClosePrompt();
                 }
                 RestoreFromSave(board, pkt.tiles, pkt.shop);
             }

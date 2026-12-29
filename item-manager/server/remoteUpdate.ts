@@ -11,12 +11,12 @@ import {
   type RemoteStatusResponse,
 } from '../src/contracts/remote.js';
 import { InvalidOperationError, sha256 } from './fileTransactions.js';
-import { extractArchiveOrIfPkg } from './cryptoVault.js';
+import { extractArchiveOrIfPkg, getMissingPayloadCoreFiles } from './cryptoVault.js';
 
 const execFileAsync = promisify(execFile);
 
-export const LOCAL_APP_VERSION = '1.3.2';
-export const LOCAL_MOD_VERSION = '1.3.2';
+export const LOCAL_APP_VERSION = '1.3.3';
+export const LOCAL_MOD_VERSION = '1.3.3';
 export const RELEASE_REPO_BASE = 'https://gitee.com/huasjj/pummel-toybox-release';
 export const GITHUB_RELEASE_REPO_BASE = 'https://github.com/muyan6/PummelParty-ItemForge';
 export const GITHUB_LATEST_RELEASE_API = 'https://api.github.com/repos/muyan6/PummelParty-ItemForge/releases/latest';
@@ -336,6 +336,7 @@ export class RemoteUpdateService {
   private cachedModVersion: string = LOCAL_MOD_VERSION;
   private persistedLoaded = false;
   private activeExtractedDir: string | null = null;
+  private activePkgPath: string | null = null;
   private readonly fetchImpl: typeof fetch;
   private readonly nativeFallback: NativeFetchFallback | null;
   private readonly enableGithubFallback: boolean;
@@ -369,25 +370,40 @@ export class RemoteUpdateService {
     return path.join(this.cacheRootDir, 'active-mod.json');
   }
 
-  async loadPersistedModState(): Promise<{ modVersion: string; extractedDir: string } | null> {
+  async loadPersistedModState(): Promise<{ modVersion: string; extractedDir: string; pkgPath: string | null } | null> {
     if (this.persistedLoaded) {
-      return this.activeExtractedDir ? { modVersion: this.cachedModVersion, extractedDir: this.activeExtractedDir } : null;
+      return this.activeExtractedDir
+        ? { modVersion: this.cachedModVersion, extractedDir: this.activeExtractedDir, pkgPath: this.activePkgPath }
+        : null;
     }
     this.persistedLoaded = true;
     try {
       const raw = await fs.readFile(this.activeModMetaPath, 'utf8');
-      const parsed = JSON.parse(raw) as { modVersion?: string; extractedDir?: string };
+      const parsed = JSON.parse(raw) as { modVersion?: string; extractedDir?: string; pkgPath?: string };
       if (
         typeof parsed.modVersion === 'string' &&
         /^\d+\.\d+\.\d+$/.test(parsed.modVersion) &&
         typeof parsed.extractedDir === 'string' &&
         compareSemver(parsed.modVersion, LOCAL_MOD_VERSION) > 0
       ) {
-        const dllPath = path.join(parsed.extractedDir, 'ItemForge', 'ItemForge.dll');
-        await fs.access(dllPath);
-        this.cachedModVersion = parsed.modVersion;
-        this.activeExtractedDir = parsed.extractedDir;
-        return { modVersion: parsed.modVersion, extractedDir: parsed.extractedDir };
+        const candidatePkg =
+          typeof parsed.pkgPath === 'string' && parsed.pkgPath.trim()
+            ? parsed.pkgPath
+            : path.join(this.cacheRootDir, `ItemForge-Payload_${parsed.modVersion}.ifpkg`);
+        let verifiedPkg: string | null = null;
+        try {
+          await fs.access(candidatePkg);
+          verifiedPkg = candidatePkg;
+        } catch {
+          // Fallback to extractedDir check only
+        }
+        const missingCore = await getMissingPayloadCoreFiles(parsed.extractedDir);
+        if (missingCore.length === 0 || verifiedPkg !== null) {
+          this.cachedModVersion = parsed.modVersion;
+          this.activeExtractedDir = parsed.extractedDir;
+          this.activePkgPath = verifiedPkg;
+          return { modVersion: parsed.modVersion, extractedDir: parsed.extractedDir, pkgPath: verifiedPkg };
+        }
       }
     } catch {
       // No persisted hot-update state yet
@@ -395,11 +411,13 @@ export class RemoteUpdateService {
     return null;
   }
 
-  async restorePersistedModOverride(applyOverride: (extractedDir: string) => Promise<void>): Promise<void> {
+  async restorePersistedModOverride(
+    applyOverride: (extractedDir: string, pkgPath?: string | null) => Promise<void>
+  ): Promise<void> {
     const persisted = await this.loadPersistedModState();
     if (persisted) {
       try {
-        await applyOverride(persisted.extractedDir);
+        await applyOverride(persisted.extractedDir, persisted.pkgPath);
       } catch (err: unknown) {
         console.warn(`[ItemForge] 忽略失效的热更缓存：${(err as Error).message}`);
       }
@@ -642,7 +660,7 @@ export class RemoteUpdateService {
   }
 
   /** 下载并校验 Mod 资产热更包 (加密 .ifpkg 或兼容 .zip)，内存解密校验后解压至本地热更目录 */
-  async downloadModPayloadUpdate(): Promise<{ modVersion: string; extractedDir: string; dllPath: string }> {
+  async downloadModPayloadUpdate(): Promise<{ modVersion: string; extractedDir: string; dllPath: string; pkgPath: string }> {
     const manifest = this.cachedManifest;
     if (!manifest) throw new InvalidOperationError('尚未获取到远端版本清单，请先点击检查更新');
     if (compareSemver(manifest.modVersion, this.cachedModVersion) <= 0) {
@@ -657,13 +675,14 @@ export class RemoteUpdateService {
     await fs.access(dllPath);
     this.cachedModVersion = manifest.modVersion;
     this.activeExtractedDir = extractDir;
+    this.activePkgPath = pkgPath;
     await fs.mkdir(this.cacheRootDir, { recursive: true });
     await fs.writeFile(
       this.activeModMetaPath,
-      JSON.stringify({ modVersion: manifest.modVersion, extractedDir: extractDir, updatedAt: new Date().toISOString() }, null, 2),
+      JSON.stringify({ modVersion: manifest.modVersion, extractedDir: extractDir, pkgPath, updatedAt: new Date().toISOString() }, null, 2),
       'utf8'
     );
-    return { modVersion: manifest.modVersion, extractedDir: extractDir, dllPath };
+    return { modVersion: manifest.modVersion, extractedDir: extractDir, dllPath, pkgPath };
   }
 
   /** 下载并校验新版主程序安装器 (.exe)，通过系统外壳脱钩拉起覆盖安装（脱离旧客户端进程树） */

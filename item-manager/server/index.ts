@@ -5,7 +5,6 @@ import { WorkspaceStorage } from './storage.js';
 import { GameSyncService } from './gameSync.js';
 import { resolveRuntimePaths } from './runtimePaths.js';
 import { RemoteUpdateService } from './remoteUpdate.js';
-import { ensureUnpackedBundledPayload } from './cryptoVault.js';
 
 const runtime = resolveRuntimePaths();
 const requestedPort = process.env.PORT !== undefined ? Number(process.env.PORT) : 4788;
@@ -16,6 +15,7 @@ const gameSync = new GameSyncService(storage, {
   bundledDllPath: runtime.bundledDllPath,
   bundledIconsDir: runtime.bundledIconsDir,
   bundledPayloadDir: runtime.payloadDir,
+  bundledPayloadPkgPath: runtime.payloadPkgPath,
 });
 const remoteUpdate = new RemoteUpdateService({ dataDir: runtime.dataDir });
 const app = createApp({ storage, gameSync, remoteUpdate, distDir: runtime.distDir });
@@ -57,13 +57,12 @@ function listenWithFallback(port: number, allowFallback: boolean): void {
 }
 
 async function bootstrap(): Promise<void> {
-  // Layer 3/4: 若运行于加密打包态，先校验并解包 resources/payload.ifpkg 至私有运行缓存
+  // Layer 3/4: 加密打包态全程在内存中校验解密 resources/payload.ifpkg，不再向 %APPDATA% 落盘 winhttp.dll 避免被杀软静默隔离
   if (runtime.payloadPkgPath) {
-    const unpackedDir = await ensureUnpackedBundledPayload(runtime.payloadPkgPath, runtime.dataDir);
-    await gameSync.setPayloadOverride(unpackedDir);
+    await gameSync.warmPayloadPackage();
   }
   // P1-08: 先完成持久化热更覆盖加载，再对外开放 HTTP 监听，消除首包读到旧载荷的竞态
-  await remoteUpdate.restorePersistedModOverride((dir) => gameSync.setPayloadOverride(dir));
+  await remoteUpdate.restorePersistedModOverride((dir, pkgPath) => gameSync.setPayloadOverride(dir, pkgPath));
   listenWithFallback(Number.isFinite(requestedPort) ? requestedPort : 4788, true);
 }
 

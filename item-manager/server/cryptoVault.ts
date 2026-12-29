@@ -1,14 +1,138 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { inflateRawSync } from 'node:zlib';
 import { InvalidOperationError, sha256 } from './fileTransactions.js';
-
-const execFileAsync = promisify(execFile);
 
 const IFPK_MAGIC = Buffer.from('IFPK1', 'ascii');
 const IFDT_MAGIC = Buffer.from('IFDT1', 'ascii');
+
+export const REQUIRED_PAYLOAD_CORE_FILES = [
+  'ItemForge/ItemForge.dll',
+  'winhttp.dll',
+  'doorstop_config.ini',
+  'BepInEx/core/BepInEx.dll',
+] as const;
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf: Buffer): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function sanitizeZipEntryPath(rawName: string): string {
+  const normalized = rawName.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!normalized) return '';
+  if (/^[a-zA-Z]:/.test(normalized) || normalized.includes('\0')) {
+    throw new InvalidOperationError(`安全护栏：载荷归档包含非法路径（${rawName}）`);
+  }
+  const parts = normalized.split('/').filter((seg) => seg.length > 0);
+  if (parts.some((seg) => seg === '.' || seg === '..')) {
+    throw new InvalidOperationError(`安全护栏：载荷归档包含目录穿越路径（${rawName}）`);
+  }
+  return parts.join('/');
+}
+
+/** 纯 Node.js 内存 ZIP 解包器（零 PowerShell 依赖，支持 Store/Deflate + CRC32 校验 + Zip-Slip 防护） */
+export function parseZipEntries(zipBytes: Buffer): Map<string, Buffer> {
+  if (zipBytes.length < 22) {
+    throw new InvalidOperationError('载荷 ZIP 数据过短或已损坏');
+  }
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, zipBytes.length - 65557);
+  for (let i = zipBytes.length - 22; i >= minOffset; i--) {
+    if (zipBytes.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) {
+    throw new InvalidOperationError('载荷 ZIP 缺少 EOCD 目录尾记录');
+  }
+
+  const totalEntries = zipBytes.readUInt16LE(eocdOffset + 10);
+  const cdSize = zipBytes.readUInt32LE(eocdOffset + 12);
+  const cdOffset = zipBytes.readUInt32LE(eocdOffset + 16);
+  if (cdOffset + cdSize > zipBytes.length) {
+    throw new InvalidOperationError('载荷 ZIP 中央目录越界');
+  }
+
+  const entries = new Map<string, Buffer>();
+  let ptr = cdOffset;
+  for (let idx = 0; idx < totalEntries; idx++) {
+    if (ptr + 46 > zipBytes.length || zipBytes.readUInt32LE(ptr) !== 0x02014b50) {
+      throw new InvalidOperationError(`载荷 ZIP 中央目录项 #${idx} 头部损坏`);
+    }
+    const method = zipBytes.readUInt16LE(ptr + 10);
+    const expectedCrc = zipBytes.readUInt32LE(ptr + 16);
+    const compSize = zipBytes.readUInt32LE(ptr + 20);
+    const uncompSize = zipBytes.readUInt32LE(ptr + 24);
+    const nameLen = zipBytes.readUInt16LE(ptr + 28);
+    const extraLen = zipBytes.readUInt16LE(ptr + 30);
+    const commentLen = zipBytes.readUInt16LE(ptr + 32);
+    const externalAttr = zipBytes.readUInt32LE(ptr + 38);
+    const localHeaderOffset = zipBytes.readUInt32LE(ptr + 42);
+
+    const rawName = zipBytes.subarray(ptr + 46, ptr + 46 + nameLen).toString('utf8');
+    ptr += 46 + nameLen + extraLen + commentLen;
+
+    const isDir = rawName.endsWith('/') || rawName.endsWith('\\') || (uncompSize === 0 && (externalAttr & 0x10) !== 0);
+    if (isDir) continue;
+
+    const safeRel = sanitizeZipEntryPath(rawName);
+    if (!safeRel) continue;
+
+    if (localHeaderOffset + 30 > zipBytes.length || zipBytes.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+      throw new InvalidOperationError(`载荷 ZIP 文件头损坏：${safeRel}`);
+    }
+    const localNameLen = zipBytes.readUInt16LE(localHeaderOffset + 26);
+    const localExtraLen = zipBytes.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + compSize;
+    if (dataEnd > zipBytes.length) {
+      throw new InvalidOperationError(`载荷 ZIP 文件数据越界：${safeRel}`);
+    }
+
+    const compressed = zipBytes.subarray(dataStart, dataEnd);
+    let data: Buffer;
+    if (method === 0) {
+      data = Buffer.from(compressed);
+    } else if (method === 8) {
+      data = inflateRawSync(compressed);
+    } else {
+      throw new InvalidOperationError(`载荷 ZIP 使用了不支持的压缩方式 (${method})：${safeRel}`);
+    }
+
+    if (data.length !== uncompSize) {
+      throw new InvalidOperationError(`载荷 ZIP 解压长度不匹配：${safeRel}`);
+    }
+    if (crc32(data) !== expectedCrc) {
+      throw new InvalidOperationError(`载荷 ZIP CRC32 校验失败：${safeRel}`);
+    }
+    entries.set(safeRel, data);
+  }
+  return entries;
+}
+
+/** 内存解密并读取 .ifpkg 或 .zip 全部文件条目（全程零明文落盘，免疫杀软误杀缓存目录） */
+export function readIfPkgOrZipEntries(sourceBuffer: Buffer): Map<string, Buffer> {
+  const zipBytes = isIfPkgBuffer(sourceBuffer) ? decryptIfPkg(sourceBuffer) : sourceBuffer;
+  return parseZipEntries(zipBytes);
+}
 
 /** 派生 AES-256-GCM 载荷容器密钥（编译进混淆后 Node SEA，无明文落盘） */
 function derivePkgKey(): Buffer {
@@ -93,42 +217,44 @@ export function decodeItemsIfDat(raw: Buffer): string {
   return plain.toString('utf8');
 }
 
-/** 将 .ifpkg 或普通 .zip 解压到目标目录（全程零明文滞留安装包目录） */
+/** 检查已解压载荷目录缺失的关键运行时文件（防止杀软单删 winhttp.dll 后缓存误命中） */
+export async function getMissingPayloadCoreFiles(dir: string): Promise<string[]> {
+  const missing: string[] = [];
+  for (const rel of REQUIRED_PAYLOAD_CORE_FILES) {
+    try {
+      await fs.access(path.join(dir, ...rel.split('/')));
+    } catch {
+      missing.push(rel);
+    }
+  }
+  return missing;
+}
+
+/** 将 .ifpkg 或普通 .zip 解压到目标目录（纯 Node.js 解包，不依赖 PowerShell Expand-Archive） */
 export async function extractArchiveOrIfPkg(sourceBuffer: Buffer, destDir: string): Promise<void> {
-  const zipBytes = isIfPkgBuffer(sourceBuffer) ? decryptIfPkg(sourceBuffer) : sourceBuffer;
+  const entries = readIfPkgOrZipEntries(sourceBuffer);
   await fs.rm(destDir, { recursive: true, force: true });
   await fs.mkdir(destDir, { recursive: true });
-  const tmpZip = path.join(path.dirname(destDir), `.tmp-extract-${process.pid}-${Date.now()}.zip`);
-  try {
-    await fs.writeFile(tmpZip, zipBytes);
-    await execFileAsync(
-      'powershell.exe',
-      [
-        '-NoLogo',
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        `Expand-Archive -LiteralPath '${tmpZip.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`,
-      ],
-      { timeout: 30000, windowsHide: true }
-    );
-  } finally {
-    await fs.rm(tmpZip, { force: true }).catch(() => {});
+  for (const [relPosix, data] of entries.entries()) {
+    const outPath = path.join(destDir, ...relPosix.split('/'));
+    await fs.mkdir(path.dirname(outPath), { recursive: true });
+    await fs.writeFile(outPath, data);
   }
 }
 
-/** 打包态启动时按哈希缓存解包加密 resources/payload.ifpkg 至私有运行缓存目录 */
+/** 打包态按哈希缓存解包加密 resources/payload.ifpkg 至私有运行缓存目录（完整核验全部核心文件，缺项自动自愈重解） */
 export async function ensureUnpackedBundledPayload(pkgPath: string, dataDir: string): Promise<string> {
   const raw = await fs.readFile(pkgPath);
   const pkgHash = sha256(raw);
   const cacheDir = path.join(dataDir, '.runtime-payload');
   const markerPath = path.join(dataDir, '.runtime-payload.sha256');
-  const dllCheck = path.join(cacheDir, 'ItemForge', 'ItemForge.dll');
   try {
     const existing = (await fs.readFile(markerPath, 'utf8')).trim();
     if (existing === pkgHash) {
-      await fs.access(dllCheck);
-      return cacheDir;
+      const missing = await getMissingPayloadCoreFiles(cacheDir);
+      if (missing.length === 0) {
+        return cacheDir;
+      }
     }
   } catch {
     // Cache miss or stale; unpack cleanly below.

@@ -455,6 +455,105 @@ namespace ItemForge
         }
     }
 
+    // ------------------------- 1.5. BoardModes Multiplayer Lockstep Gate (Zero Unity Dependency) -------------------------
+    public enum BoardModesEndTurnDecision
+    {
+        AllowVanillaEndTurn = 0,
+        BlockAndKeepPrompt = 1,
+        BlockAndEnterWaitingHost = 2,
+        ClosePromptAndAllowEndTurn = 3,
+        EvaluateHostRules = 4
+    }
+
+    /// <summary>
+    /// Host/Guest lockstep EndTurn gate for Landlord & RoamingShop prompts.
+    /// Guarantees:
+    /// 1) Guests NEVER misidentify vanilla ActionDoNodeEvent's first ActionSimple(EndTurn) as Host completion
+    ///    when Host's PromptOpen RPC arrived 1~3 frames earlier (eliminates "prompt flashes 1 frame & closes").
+    /// 2) Cross-peer local TurnActionEpoch counters are NEVER copied across machines; completion binds to this
+    ///    machine's own localEpoch (eliminates post-map-switch epoch drift breaking all guests).
+    /// 3) Even when Host runs FinishHostNoPrompt ahead of Guest, Guest consumes vanilla Call #1 and completes
+    ///    exactly once on Host's authoritative Call #2 ActionSimple(EndTurn) (zero double curPlayerIndex++).
+    /// </summary>
+    public sealed class BoardModesGateState
+    {
+        public int CompletedLocalEpoch = -1;
+        public int GuestInterceptedLocalEpoch = -1;
+        public int HostAuthorizedEndLocalEpoch = -1;
+
+        public void Reset()
+        {
+            CompletedLocalEpoch = -1;
+            GuestInterceptedLocalEpoch = -1;
+            HostAuthorizedEndLocalEpoch = -1;
+        }
+
+        public void MarkHostCompleted(int localEpoch)
+        {
+            CompletedLocalEpoch = localEpoch;
+        }
+
+        public void MarkGuestHostTurnCompleted(int localEpoch, bool matchesCurrentTurn)
+        {
+            if (matchesCurrentTurn)
+                HostAuthorizedEndLocalEpoch = localEpoch;
+        }
+
+        public BoardModesEndTurnDecision EvaluateEndTurn(
+            bool isServer,
+            int localEpoch,
+            bool isTurnSkipped,
+            bool hasActivePrompt,
+            bool isWaitingHostPrompt,
+            bool isSimpleEndTurnAction,
+            bool isEligibleNode,
+            bool isAi)
+        {
+            if (isTurnSkipped)
+                return BoardModesEndTurnDecision.AllowVanillaEndTurn;
+            if (CompletedLocalEpoch == localEpoch)
+                return BoardModesEndTurnDecision.AllowVanillaEndTurn;
+
+            if (isServer)
+            {
+                if (hasActivePrompt)
+                    return BoardModesEndTurnDecision.BlockAndKeepPrompt;
+                if (!isEligibleNode)
+                {
+                    CompletedLocalEpoch = localEpoch;
+                    return BoardModesEndTurnDecision.AllowVanillaEndTurn;
+                }
+                return BoardModesEndTurnDecision.EvaluateHostRules;
+            }
+
+            // Guest path: if Host already opened a real prompt (Landlord/Shop), honor it even if local eligibility differed.
+            bool hostOpenedInteractivePrompt = hasActivePrompt && !isWaitingHostPrompt;
+            if (!hostOpenedInteractivePrompt && (!isEligibleNode || isAi))
+            {
+                CompletedLocalEpoch = localEpoch;
+                return BoardModesEndTurnDecision.AllowVanillaEndTurn;
+            }
+
+            // Consume Guest's own vanilla Call #1 EndTurn() exactly once per turn.
+            if (GuestInterceptedLocalEpoch != localEpoch)
+            {
+                GuestInterceptedLocalEpoch = localEpoch;
+                if (hasActivePrompt || HostAuthorizedEndLocalEpoch == localEpoch)
+                    return BoardModesEndTurnDecision.BlockAndKeepPrompt;
+                return BoardModesEndTurnDecision.BlockAndEnterWaitingHost;
+            }
+
+            // Call #1 was already intercepted in this localEpoch -> Call #2 from Host authoritative EndTurn.
+            if (HostAuthorizedEndLocalEpoch == localEpoch || isSimpleEndTurnAction)
+            {
+                CompletedLocalEpoch = localEpoch;
+                return BoardModesEndTurnDecision.ClosePromptAndAllowEndTurn;
+            }
+
+            return BoardModesEndTurnDecision.BlockAndKeepPrompt;
+        }
+    }
+
     // ------------------------- 2. Declarative Status Spec Catalog -------------------------
     internal sealed class StatusSpec
     {

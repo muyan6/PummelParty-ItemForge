@@ -136,7 +136,7 @@ export function WelcomeGuideModal({
           <div>
             <div className="inline-flex items-center gap-1.5 rounded-md border-2 border-[#181512] bg-[#FF4D3D] px-2.5 py-0.5 text-[11px] font-black text-white">
               <Sparkles className="h-3.5 w-3.5" />
-              新手 3 步快速上手 · v{remoteStatus?.localAppVersion || '1.2.0'}
+              新手 3 步快速上手 · v{remoteStatus?.localAppVersion || '1.3.3'}
             </div>
             <h2 id="welcome-guide-title" className="mt-1.5 text-xl font-black text-[#181512]">
               欢迎使用揍击整蛊工坊（ItemForge Studio）
@@ -319,8 +319,13 @@ export function WelcomeGuideModal({
                     {modInstalled && <span className="ml-2 text-xs text-[#047857]">（已安装）</span>}
                   </div>
                   <p className="mt-0.5 text-xs font-medium text-[#5E564E]">
-                    自动部署 BepInEx 运行时 + v{remoteStatus?.localModVersion || '1.2.0'} 引擎 + 全部 48 件整蛊道具与图标（安装前请退出游戏）。
+                    自动部署 BepInEx 运行时 + v{remoteStatus?.localModVersion || '1.3.3'} 引擎 + 全部 48 件整蛊道具与图标（安装前请退出游戏）。
                   </p>
+                  {gameReady && !status?.bundledPayloadAvailable && (
+                    <p className="mt-1 text-[11px] font-black text-[#B42318]">
+                      内置安装载荷缺失（可能被 Windows 安全中心 / 杀毒软件拦截了 winhttp.dll），请先检查安全中心保护历史记录或重装正版工坊。
+                    </p>
+                  )}
                 </div>
               </div>
               <button

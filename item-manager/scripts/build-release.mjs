@@ -14,7 +14,7 @@ const payloadSrcDir = path.join(repoRoot, 'ItemForge-Pack', 'payload');
 const shellDir = path.join(managerRoot, 'desktop-shell');
 const webview2Dir = path.join(shellDir, 'webview2');
 const buildTmpDir = path.join(managerRoot, 'build-release');
-const version = '1.3.2';
+const version = '1.3.3';
 const releaseRepoBase = 'https://gitee.com/huasjj/pummel-toybox-release';
 const releaseRoot = path.join(repoRoot, 'release');
 const outDir = path.join(releaseRoot, `ItemForgeStudio-v${version}-win64`);
@@ -493,7 +493,7 @@ async function main() {
   }
   console.log('[gate] Staged installation directory verified: strictly 6 files, 0 plaintext web/icon/json assets.');
 
-  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.3.2_x64-setup.exe)
+  // 8. Build single-file NSIS setup executable (ItemForgeStudio_1.3.3_x64-setup.exe)
   const makensis = await resolveMakensis();
   const nsiScript = path.join(shellDir, 'installer.nsi');
   run(
@@ -520,10 +520,9 @@ async function main() {
     modVersion: version,
     releasedAt: new Date().toISOString().slice(0, 10),
     changelog: [
-      '彻底根治「移走宝箱（move_goal）」在非官方创意工坊及常规地图上镜头拉远后永久卡死（等待十分钟无法恢复）：新增 DoActionSimple(FinishedPlacingChest) 与 BoardPlayer.FinishCurrentInteraction 双重空栈守卫，消除原生 ActionSpawnGoal 末尾对空交互栈 Pop() 抛异常跳出 FinishCurrentAction 导致的动作队列永久锁死，并同步补全底部按键条恢复与假宝箱图交互租约延长（最长 90s）',
-      '彻底根治收费站栏杆 3D 模型（及地雷、大富翁领地、流动黑市、爆炸/弹道/飞钥匙特效）渗入小游戏：新增 DisableBoard(bool) Harmony 补丁与 Forge_BoardPropsRoot 棋盘世界 3D 容器，切小游戏自动整组隐藏世界物件、截断自定义音效/横幅与异步协程并关闭残留弹窗；颁奖典礼（DisableBoard(true)）同步暂隐玩家自定义挂件/变鸡/隐身/巨人体型，杜绝颁奖台穿帮',
-      '全量兼容 Steam 创意工坊自定义俯视/低角镜头：收口全代码 16 处硬编码 44°~50° 镜头改写，统一经 BoardCameraDirector 按地图原生/工坊默认镜距与俯角（支持至 88°）做相对聚焦并在倒车/移宝箱/脱困后自动还原',
-      '新增 24 项纯逻辑无头单测（共 134/134 通过）、36/36 Harmony + Assembly-CSharp IL 零未解析引用契约门禁及 7 条防回归静态门禁',
+      '彻底根治「大富翁买地收租」联机客机买地提示框只弹一帧即关闭（创意工坊单人异常、切换官图后全员客机无法买地）：引入零依赖纯逻辑 BoardModesGateState 联机锁步闸门，精准区分原生 ActionSimple(EndTurn) 首次拦截与房主结算放行，彻底移除客机误用房主本地 TurnActionEpoch 导致的跨地图偏移抢跑，并补全延迟加载客机配置自同步、仅房主强制超时期限判断与等待放宽至 16 秒',
+      '彻底根治工坊客户端「一键安装并启用 Mod」绿色按钮变灰消失（误触「一键升级引擎」报缺少 BepInEx.dll）：服务端新增纯 Node 内存直读加密 payload.ifpkg 引擎（无需再向 %APPDATA%\\.runtime-payload 落盘裸奔 winhttp.dll 被 Windows Defender 静默隔离）、四核心文件完整度校验与坏缓存自动重解、安装落盘后逐一核验杀软拦截并给出精准加白提示，且未装 BepInEx 时禁止误触升级引擎按钮',
+      '新增 15 项大富翁联机锁步纯逻辑无头单测（共 149/149 通过）、工坊内存直读加密包与杀软删缓存自愈集成测试（共 46/46 通过）以及 2 条防回归静态门禁',
     ],
     appDownloadUrl: `${releaseRepoBase}/releases/download/v${version}/ItemForgeStudio_${version}_x64-setup.exe`,
     appSha256: setupHash,

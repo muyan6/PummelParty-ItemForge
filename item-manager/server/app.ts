@@ -653,7 +653,7 @@ export function createApp(deps: AppDependencies): Hono {
   app.post('/api/remote/apply-mod-update', async (c) => {
     const dl = await remoteUpdate.downloadModPayloadUpdate();
     const ws = await storage.readWorkspace();
-    const deploy = await gameSync.applyRemoteModPayload(dl.extractedDir, ws.config);
+    const deploy = await gameSync.applyRemoteModPayload(dl.extractedDir, ws.config, dl.pkgPath);
     return c.json({ ok: true, modVersion: dl.modVersion, ...deploy });
   });
 

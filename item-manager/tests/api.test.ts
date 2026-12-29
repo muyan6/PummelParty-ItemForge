@@ -6,7 +6,16 @@ import { BUILTIN_ITEMS, BUILTIN_PRESETS, EFFECT_METADATA, ITEM_KINDS } from '../
 import { createApp } from '../server/app.js';
 import { WorkspaceStorage } from '../server/storage.js';
 import { GameSyncService } from '../server/gameSync.js';
-import { decodeItemsIfDat, decryptIfPkg, encodeItemsIfDat, encryptIfPkg, isIfPkgBuffer } from '../server/cryptoVault.js';
+import {
+  decodeItemsIfDat,
+  decryptIfPkg,
+  encodeItemsIfDat,
+  encryptIfPkg,
+  ensureUnpackedBundledPayload,
+  getMissingPayloadCoreFiles,
+  isIfPkgBuffer,
+  readIfPkgOrZipEntries,
+} from '../server/cryptoVault.js';
 import {
   GITHUB_LATEST_RELEASE_API,
   GITHUB_RELEASE_REPO_BASE,
@@ -1690,5 +1699,125 @@ describe('ItemForge Studio Backend API & Contracts', () => {
     const stFail = await svcAllFail.checkStatus('');
     expect(stFail.remoteChecked).toBe(false);
     expect(stFail.remoteError).toMatch(/连接超时.*UND_ERR_CONNECT_TIMEOUT/);
+  });
+
+  it('v1.3.3 内存直读加密 payload.ifpkg 与杀软删除缓存 winhttp.dll 后自愈重解（一键安装永不变灰）', async () => {
+    // 构造标准 STORE 模式 ZIP（含 CRC32），加密为 IFPK1 容器
+    const crcTable = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      crcTable[i] = c >>> 0;
+    }
+    const calcCrc = (buf: Buffer) => {
+      let c = 0xffffffff;
+      for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+      return (c ^ 0xffffffff) >>> 0;
+    };
+    const buildStoreZip = (files: Array<{ name: string; data: Buffer }>): Buffer => {
+      const locals: Buffer[] = [];
+      const centrals: Buffer[] = [];
+      let offset = 0;
+      for (const f of files) {
+        const nameBuf = Buffer.from(f.name, 'utf8');
+        const crc = calcCrc(f.data);
+        const lh = Buffer.alloc(30 + nameBuf.length);
+        lh.writeUInt32LE(0x04034b50, 0);
+        lh.writeUInt16LE(20, 4);
+        lh.writeUInt16LE(0, 8); // store
+        lh.writeUInt32LE(crc, 14);
+        lh.writeUInt32LE(f.data.length, 18);
+        lh.writeUInt32LE(f.data.length, 22);
+        lh.writeUInt16LE(nameBuf.length, 26);
+        nameBuf.copy(lh, 30);
+        locals.push(lh, f.data);
+
+        const ch = Buffer.alloc(46 + nameBuf.length);
+        ch.writeUInt32LE(0x02014b50, 0);
+        ch.writeUInt16LE(20, 4);
+        ch.writeUInt16LE(20, 6);
+        ch.writeUInt16LE(0, 10); // store
+        ch.writeUInt32LE(crc, 16);
+        ch.writeUInt32LE(f.data.length, 20);
+        ch.writeUInt32LE(f.data.length, 24);
+        ch.writeUInt16LE(nameBuf.length, 28);
+        ch.writeUInt32LE(offset, 42);
+        nameBuf.copy(ch, 46);
+        centrals.push(ch);
+        offset += lh.length + f.data.length;
+      }
+      const cdBuf = Buffer.concat(centrals);
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(files.length, 8);
+      eocd.writeUInt16LE(files.length, 10);
+      eocd.writeUInt32LE(cdBuf.length, 12);
+      eocd.writeUInt32LE(offset, 16);
+      return Buffer.concat([...locals, cdBuf, eocd]);
+    };
+
+    const validPe = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(126, 0x22)]);
+    const rawZip = buildStoreZip([
+      { name: 'winhttp.dll', data: validPe },
+      { name: 'doorstop_config.ini', data: Buffer.from('[General]\nenabled=true\n', 'utf8') },
+      { name: 'BepInEx/core/BepInEx.dll', data: validPe },
+      { name: 'ItemForge/ItemForge.dll', data: validPe },
+      { name: 'ItemForge/config.json', data: Buffer.from('{"author":"春风肩上停","banner":true}', 'utf8') },
+    ]);
+    const pkgBytes = encryptIfPkg(rawZip);
+    const pkgPath = path.join(tmpRoot, 'resources', 'payload.ifpkg');
+    await fs.mkdir(path.dirname(pkgPath), { recursive: true });
+    await fs.writeFile(pkgPath, pkgBytes);
+
+    // 1. 纯内存直读：磁盘不存在任何 unpacked resources/payload 目录，照样 bundledPayloadAvailable=true 且一步安装成功！
+    const entries = readIfPkgOrZipEntries(pkgBytes);
+    expect(entries.size).toBe(5);
+    expect(entries.has('winhttp.dll')).toBe(true);
+
+    const memGameDir = path.join(tmpRoot, 'MemPkgGame');
+    await fs.mkdir(memGameDir, { recursive: true });
+    await fs.writeFile(path.join(memGameDir, 'PummelParty.exe'), validPe);
+
+    const memDataDir = path.join(tmpRoot, 'mem-pkg-data');
+    const memStorage = new WorkspaceStorage({ dataDir: memDataDir });
+    const memSync = new GameSyncService(memStorage, {
+      bundledDllPath: path.join(tmpRoot, 'nonexistent-payload', 'ItemForge', 'ItemForge.dll'),
+      bundledPayloadDir: path.join(tmpRoot, 'nonexistent-payload'),
+      bundledPayloadPkgPath: pkgPath,
+    });
+    await memSync.warmPayloadPackage();
+
+    const memApp = createApp({ storage: memStorage, gameSync: memSync });
+    await memApp.request('/api/config', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gamePath: memGameDir }),
+    });
+
+    const stBefore = (await (await memApp.request('/api/game/status')).json()).status;
+    expect(stBefore.gamePathValid).toBe(true);
+    expect(stBefore.bundledDllAvailable).toBe(true);
+    expect(stBefore.bundledDllSize).toBe(validPe.length);
+    expect(stBefore.bundledPayloadAvailable).toBe(true);
+    // 确认 %APPDATA%/.runtime-payload 未被写入裸 winhttp.dll
+    await expect(fs.access(path.join(memDataDir, '.runtime-payload', 'winhttp.dll'))).rejects.toThrow();
+
+    const instRes = await memApp.request('/api/game/install-full', { method: 'POST', body: JSON.stringify({}) });
+    expect(instRes.status).toBe(200);
+    const instData = await instRes.json();
+    expect(instData.receipt.installedFiles).toBe(5);
+    expect(instData.receipt.autoSynced).toBe(true);
+    expect(await fs.stat(path.join(memGameDir, 'winhttp.dll'))).toBeTruthy();
+    expect(await fs.stat(path.join(memGameDir, 'BepInEx', 'core', 'BepInEx.dll'))).toBeTruthy();
+    expect(await fs.stat(path.join(memGameDir, 'BepInEx', 'plugins', 'ItemForge', 'items.ifdat'))).toBeTruthy();
+
+    // 2. 缓存自愈：模拟杀软单删 .runtime-payload/winhttp.dll（但保留 .runtime-payload.sha256 与 ItemForge.dll）
+    const unpackedDir = await ensureUnpackedBundledPayload(pkgPath, memDataDir);
+    expect(await getMissingPayloadCoreFiles(unpackedDir)).toEqual([]);
+    await fs.unlink(path.join(unpackedDir, 'winhttp.dll'));
+    expect(await getMissingPayloadCoreFiles(unpackedDir)).toEqual(['winhttp.dll']);
+    // 再次调用 ensureUnpackedBundledPayload 必须检测到缺失并自动重解补回 winhttp.dll
+    const healedDir = await ensureUnpackedBundledPayload(pkgPath, memDataDir);
+    expect(await getMissingPayloadCoreFiles(healedDir)).toEqual([]);
   });
 });

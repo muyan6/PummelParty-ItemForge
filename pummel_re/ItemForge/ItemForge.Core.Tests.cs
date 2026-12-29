@@ -28,6 +28,7 @@ internal static class ItemForgeCoreTestRunner
         TestEffectDefenseMatrix();
         TestBountyAndMineFlags();
         TestDecisionTapeDeterminism();
+        TestBoardModesMultiplayerLockstep();
 
         Console.WriteLine("[UnitTestGate] ItemForge.Core tests: " + _passed + " passed, " + _failed + " failed.");
         return _failed == 0 ? 0 : 1;
@@ -365,5 +366,95 @@ internal static class ItemForgeCoreTestRunner
 
         Assert(ca == 42 && cb == 7 && cc && cd.Count == 3 && cd[0] == 3 && cd[1] == 19 && cd[2] == 25,
             "Client replays Host-recorded decisions identically despite lagging local state");
+    }
+
+    private static void TestBoardModesMultiplayerLockstep()
+    {
+        // Case B (THE BUG REPORT): Host is 1-3 frames ahead -> Guest receives HandlePromptOpenFromHost (LandlordBuy)
+        // BEFORE Guest's own vanilla ActionDoNodeEvent queues ActionSimple(EndTurn).
+        // Vanilla Call #1 MUST be blocked WITHOUT closing the prompt, and only Host Call #2 after Sync closes & ends turn!
+        {
+            var g = new BoardModesGateState();
+            int guestEpoch = 49;
+            // Call #1 (vanilla ActionSimple(EndTurn)) arrives while LandlordBuy prompt is already open:
+            var d1 = g.EvaluateEndTurn(false, guestEpoch, false, true, false, true, true, false);
+            Assert(d1 == BoardModesEndTurnDecision.BlockAndKeepPrompt, "Guest vanilla ActionSimple(EndTurn) MUST NOT close already-open LandlordBuy prompt");
+
+            // Host completes choice -> sends Sync(turnCompleted=true) matching guest's current turn:
+            g.MarkGuestHostTurnCompleted(guestEpoch, true);
+            // Call #2 (Host authoritative ActionSimple(EndTurn)) arrives:
+            var d2 = g.EvaluateEndTurn(false, guestEpoch, false, false, false, true, true, false);
+            Assert(d2 == BoardModesEndTurnDecision.ClosePromptAndAllowEndTurn, "Guest allows Host authoritative Call #2 ActionSimple(EndTurn) once");
+
+            // Subsequent call in same epoch passes cleanly without re-blocking:
+            var d3 = g.EvaluateEndTurn(false, guestEpoch, false, false, false, true, true, false);
+            Assert(d3 == BoardModesEndTurnDecision.AllowVanillaEndTurn, "Completed epoch stays completed");
+        }
+
+        // Case A (Normal order): Guest reaches vanilla Call #1 first -> enters WaitingHost -> Host opens prompt ->
+        // Host completes -> Sync + Call #2 closes prompt and ends turn once.
+        {
+            var g = new BoardModesGateState();
+            int guestEpoch = 10;
+            var d1 = g.EvaluateEndTurn(false, guestEpoch, false, false, false, true, true, false);
+            Assert(d1 == BoardModesEndTurnDecision.BlockAndEnterWaitingHost, "Guest enters WaitingHost on Call #1 when Host prompt has not arrived yet");
+
+            g.MarkGuestHostTurnCompleted(guestEpoch, true);
+            var d2 = g.EvaluateEndTurn(false, guestEpoch, false, true, false, true, true, false);
+            Assert(d2 == BoardModesEndTurnDecision.ClosePromptAndAllowEndTurn, "Guest closes prompt and allows Call #2 after Host completion sync");
+        }
+
+        // Case C (Host fast FinishHostNoPrompt, e.g. Guest has < 10 keys): Host Sync(turnCompleted=true) arrives
+        // BEFORE Guest's vanilla Call #1 -> Guest MUST STILL block Call #1 so Call #2 doesn't double-EndTurn (double curPlayerIndex++)!
+        {
+            var g = new BoardModesGateState();
+            int guestEpoch = 22;
+            g.MarkGuestHostTurnCompleted(guestEpoch, true);
+            var d1 = g.EvaluateEndTurn(false, guestEpoch, false, false, false, true, true, false);
+            Assert(d1 == BoardModesEndTurnDecision.BlockAndKeepPrompt, "Guest blocks vanilla Call #1 even if Host FinishHostNoPrompt Sync arrived early (prevents double EndTurn)");
+
+            var d2 = g.EvaluateEndTurn(false, guestEpoch, false, false, false, true, true, false);
+            Assert(d2 == BoardModesEndTurnDecision.ClosePromptAndAllowEndTurn, "Guest allows Host Call #2 ActionSimple(EndTurn) so EndTurn executes exactly once");
+        }
+
+        // Case D (Cross-map TurnActionEpoch drift): Host is at epoch 50 while Guest is at epoch 49.
+        // Guest binds Host completion strictly to Guest's own local epoch 49 -> next turn (guest epoch 50) is NOT polluted!
+        {
+            var g = new BoardModesGateState();
+            g.MarkGuestHostTurnCompleted(49, true);
+            var dNextTurn = g.EvaluateEndTurn(false, 50, false, true, false, true, true, false);
+            Assert(dNextTurn == BoardModesEndTurnDecision.BlockAndKeepPrompt, "Next turn epoch 50 is unaffected by previous turn completion at local epoch 49");
+        }
+
+        // Case E (Mismatched actor Sync ignored): stale turnCompleted for previous player does NOT authorize current player's turn
+        {
+            var g = new BoardModesGateState();
+            g.MarkGuestHostTurnCompleted(60, false);
+            Assert(g.HostAuthorizedEndLocalEpoch == -1, "Stale completion packet for wrong actorGid is ignored");
+        }
+
+        // Case F (Host already opened prompt even if guest node eligibility differed slightly, e.g. Workshop or late shop sync)
+        {
+            var g = new BoardModesGateState();
+            var d = g.EvaluateEndTurn(false, 71, false, true, false, true, false, false);
+            Assert(d == BoardModesEndTurnDecision.BlockAndKeepPrompt, "Guest honors Host-opened prompt even when local isEligibleNode was false");
+        }
+
+        // Case G (Host side): Host evaluates rules on Call #1, blocks duplicate while prompt open, allows Call #2 once MarkHostCompleted called
+        {
+            var g = new BoardModesGateState();
+            Assert(g.EvaluateEndTurn(true, 5, false, false, false, true, true, false) == BoardModesEndTurnDecision.EvaluateHostRules, "Host evaluates rules on Call #1");
+            Assert(g.EvaluateEndTurn(true, 5, false, true, false, true, true, false) == BoardModesEndTurnDecision.BlockAndKeepPrompt, "Host blocks stray EndTurn while prompt open");
+            g.MarkHostCompleted(5);
+            Assert(g.EvaluateEndTurn(true, 5, false, false, false, true, true, false) == BoardModesEndTurnDecision.AllowVanillaEndTurn, "Host allows Call #2 after MarkHostCompleted");
+        }
+
+        // Case H (Non-eligible node or AI passes through immediately on Call #1)
+        {
+            var g = new BoardModesGateState();
+            Assert(g.EvaluateEndTurn(false, 80, false, false, false, true, false, false) == BoardModesEndTurnDecision.AllowVanillaEndTurn, "Non-eligible node passes through on Guest");
+            var gAi = new BoardModesGateState();
+            Assert(gAi.EvaluateEndTurn(false, 81, false, false, false, true, true, true) == BoardModesEndTurnDecision.AllowVanillaEndTurn, "AI turn passes through immediately on Guest");
+        }
     }
 }

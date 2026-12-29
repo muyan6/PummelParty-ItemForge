@@ -246,10 +246,16 @@ export function SyncPanel({
 
       {/* 首次未安装 / 未定位游戏目录引导横幅 */}
       {(!status.gamePathValid || isFirstTimeInstall) && (
-        <div className="toy-panel rounded-2xl bg-[#EAFBF4] px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+        <div
+          className={`toy-panel rounded-2xl px-5 py-4 flex flex-wrap items-center justify-between gap-4 ${
+            status.gamePathValid && !status.bundledPayloadAvailable ? 'bg-[#FFE4E2]' : 'bg-[#EAFBF4]'
+          }`}
+        >
           <div className="flex items-start gap-3">
-            {status.gamePathValid ? (
+            {status.gamePathValid && status.bundledPayloadAvailable ? (
               <Download className="mt-0.5 h-5 w-5 shrink-0 text-[#047857]" />
+            ) : status.gamePathValid && !status.bundledPayloadAvailable ? (
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#B42318]" />
             ) : (
               <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#B45309]" />
             )}
@@ -257,12 +263,16 @@ export function SyncPanel({
               <div className="text-sm font-black text-[#181512]">
                 {!status.gamePathValid
                   ? '第 1 步：先定位《揍击派对》游戏目录'
-                  : '第 2 步：游戏还是纯净原版，点右侧一键装好 Mod 就能开玩！'}
+                  : status.bundledPayloadAvailable
+                    ? '第 2 步：游戏还是纯净原版，点右侧一键装好 Mod 就能开玩！'
+                    : '内置 Mod 安装载荷缺失（可能被 Windows 安全中心 / 杀毒软件拦截）'}
               </div>
               <p className="mt-0.5 text-xs font-medium text-[#374151]">
                 {!status.gamePathValid
                   ? (status.degradedReason || '点击「自动识别游戏目录」即可自动找到 Steam 里的 Pummel Party，无需手动配置。')
-                  : '一键安装会自动写入 BepInEx 运行时 + 最新插件引擎 + 48 件道具与全部图标（安装前请先退出游戏）。'}
+                  : status.bundledPayloadAvailable
+                    ? '一键安装会自动写入 BepInEx 运行时 + 最新插件引擎 + 48 件道具与全部图标（安装前请先退出游戏）。'
+                    : '缺少内置 winhttp.dll / BepInEx 核心包，请检查 Windows 安全中心保护历史记录或重新安装正版 ItemForge Studio 后点「重新检测」。'}
               </p>
             </div>
           </div>
@@ -287,6 +297,17 @@ export function SyncPanel({
               >
                 <Download className="h-3.5 w-3.5" />
                 一键安装并启用 Mod
+              </button>
+            )}
+            {status.gamePathValid && isFirstTimeInstall && !status.bundledPayloadAvailable && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onRefresh}
+                className="toy-btn inline-flex items-center gap-1.5 rounded-xl bg-[#FF4D3D] px-4 py-2 text-xs font-black text-white"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
+                重新检测载荷
               </button>
             )}
             <button
@@ -322,7 +343,7 @@ export function SyncPanel({
           </div>
           <div className="mt-2 flex items-center justify-between gap-2">
             <span className="text-sm font-black text-[#181512]">{status.pluginVersionHint}</span>
-            {status.bundledDllAvailable && status.gamePathValid && (
+            {status.bundledDllAvailable && status.gamePathValid && status.bepInExInstalled ? (
               <button
                 type="button"
                 disabled={busy}
@@ -333,7 +354,11 @@ export function SyncPanel({
               >
                 {needsDllUpgrade ? '一键升级引擎' : '重刷内置引擎'}
               </button>
-            )}
+            ) : !status.bepInExInstalled && status.gamePathValid ? (
+              <span className="shrink-0 whitespace-nowrap rounded-md border border-[#181512] bg-[#FAF6EE] px-2 py-0.5 text-[10px] font-black text-[#5E564E]">
+                需先装 BepInEx 底座
+              </span>
+            ) : null}
           </div>
           <div className="font-mono-num mt-1.5 text-[11px] font-medium text-[#5E564E]">
             磁盘 DLL: {status.pluginSize > 0 ? `${(status.pluginSize / 1024).toFixed(1)} KB` : '未安装'} · 内置 DLL:{' '}

@@ -208,6 +208,12 @@ if ($boardModesSrc -notmatch 'int goldBeforeRent\s*=\s*cur\.Gold') {
 if ($boardModesSrc -notmatch 'PromptMode\.WaitingHost' -or $boardModesSrc -notmatch 'HandlePromptOpenFromHost') {
     throw '[StaticGate] BoardModesManager must use Host-authoritative prompt gating (WaitingHost + HandlePromptOpenFromHost)'
 }
+if ($boardModesSrc -match '_completedTurnEpoch\s*=\s*pkt\.completedTurnEpoch') {
+    throw '[StaticGate] BoardModesManager must NEVER overwrite local epoch state with remote Host pkt.completedTurnEpoch (causes cross-map epoch drift)'
+}
+if ($boardModesSrc -notmatch 'EndTurnGate\.EvaluateEndTurn\(') {
+    throw '[StaticGate] BoardModesManager.TryHandleBeforeEndTurn must route through pure-logic BoardModesGateState.EvaluateEndTurn'
+}
 $netExtSrc = Get-Content (Join-Path $scriptDir 'ItemForge.NetExtensions.cs') -Raw -Encoding UTF8
 if ($netExtSrc -notmatch 'Forge\.ApplyRuntimeDefsToItemList\(') {
     throw '[StaticGate] ForgeNetExtensions must sync host item names & descriptions into GameManager.ItemList'

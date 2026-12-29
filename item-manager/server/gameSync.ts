@@ -25,13 +25,14 @@ import {
 import type { WorkspaceStorage } from './storage.js';
 import { assertManagedPath, commitFileChanges, InvalidOperationError, MissingResourceError, OperationConflictError, readOptionalFile, sha256, withDirectoryLock, type FileChange } from './fileTransactions.js';
 import { isPummelPartyRunningInDir } from './steamDetect.js';
-import { decodeItemsIfDat, encodeItemsIfDat } from './cryptoVault.js';
+import { decodeItemsIfDat, encodeItemsIfDat, readIfPkgOrZipEntries } from './cryptoVault.js';
 import { PNG } from 'pngjs';
 
 export interface GameSyncOptions {
   bundledDllPath: string;
   bundledIconsDir?: string;
   bundledPayloadDir?: string;
+  bundledPayloadPkgPath?: string | null;
 }
 
 interface InstallManifestEntry {
@@ -203,35 +204,36 @@ async function detectDllVersionHint(dllPath: string): Promise<string> {
     }
     const dynamicV5 = ascii.match(/5\.\d+\.\d+/);
     if (dynamicV5 && dynamicV5[0] !== '5.0.0') {
-      return `v${dynamicV5[0]}（旧版，建议一键升级 v1.3.2）`;
+      return `v${dynamicV5[0]}（旧版，建议一键升级 v1.3.3）`;
     }
-    if (ascii.includes('5.0.0')) return 'v5.0.0（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('4.5.0')) return 'v4.5.0（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('4.4.0')) return 'v4.4.0（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('4.3.0')) return 'v4.3.0（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('4.2.0')) return 'v4.2.0（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('4.1.0')) return 'v4.1.0（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('4.0.0')) return 'v4.0.0（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('3.4.0')) return 'v3.4.0（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('3.3.0')) return 'v3.3.0（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('3.2.0')) return 'v3.2.0（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('3.1.0')) return 'v3.1.0（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('3.0.0')) return 'v3.0.0（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('2.0.0')) return 'v2.0.0（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('1.3.2')) return 'v1.3.2（根治移宝箱死锁、小游戏/颁奖台3D穿帮及全量创意工坊镜头兼容 + 36/36 Harmony + 134 项单测）';
-    if (ascii.includes('1.3.1')) return 'v1.3.1（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('1.3.0')) return 'v1.3.0（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('1.2.9')) return 'v1.2.9（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('1.2.8')) return 'v1.2.8（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('1.2.7')) return 'v1.2.7（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('1.2.6')) return 'v1.2.6（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('1.2.5')) return 'v1.2.5（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('1.2.4')) return 'v1.2.4（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('1.2.3')) return 'v1.2.3（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('1.2.2')) return 'v1.2.2（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('1.2.1')) return 'v1.2.1（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('1.2.0')) return 'v1.2.0（旧版，建议一键升级 v1.3.2）';
-    if (ascii.includes('1.1.0')) return 'v1.1.0（旧版，建议一键升级 v1.3.2）';
+    if (ascii.includes('5.0.0')) return 'v5.0.0（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('4.5.0')) return 'v4.5.0（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('4.4.0')) return 'v4.4.0（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('4.3.0')) return 'v4.3.0（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('4.2.0')) return 'v4.2.0（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('4.1.0')) return 'v4.1.0（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('4.0.0')) return 'v4.0.0（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('3.4.0')) return 'v3.4.0（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('3.3.0')) return 'v3.3.0（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('3.2.0')) return 'v3.2.0（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('3.1.0')) return 'v3.1.0（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('3.0.0')) return 'v3.0.0（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('2.0.0')) return 'v2.0.0（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('1.3.3')) return 'v1.3.3（根治大富翁联机买地弹窗一帧秒关 + 工坊内存直读加密包与安装按钮自愈 + 36/36 Harmony + 149 项单测）';
+    if (ascii.includes('1.3.2')) return 'v1.3.2（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('1.3.1')) return 'v1.3.1（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('1.3.0')) return 'v1.3.0（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('1.2.9')) return 'v1.2.9（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('1.2.8')) return 'v1.2.8（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('1.2.7')) return 'v1.2.7（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('1.2.6')) return 'v1.2.6（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('1.2.5')) return 'v1.2.5（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('1.2.4')) return 'v1.2.4（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('1.2.3')) return 'v1.2.3（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('1.2.2')) return 'v1.2.2（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('1.2.1')) return 'v1.2.1（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('1.2.0')) return 'v1.2.0（旧版，建议一键升级 v1.3.3）';
+    if (ascii.includes('1.1.0')) return 'v1.1.0（旧版，建议一键升级 v1.3.3）';
     return '已安装（未知版本）';
   } catch {
     return '未安装';
@@ -243,20 +245,106 @@ export class GameSyncService {
   bundledDllPath: string;
   bundledIconsDir: string;
   bundledPayloadDir: string;
+  bundledPayloadPkgPath: string | null;
+  private cachedPkgKey: string | null = null;
+  private cachedPkgEntries: Map<string, Buffer> | null = null;
 
   constructor(storage: WorkspaceStorage, options: GameSyncOptions) {
     this.storage = storage;
     this.bundledDllPath = path.resolve(options.bundledDllPath);
     this.bundledIconsDir = path.resolve(options.bundledIconsDir ?? path.join(path.dirname(this.bundledDllPath), 'icons'));
     this.bundledPayloadDir = path.resolve(options.bundledPayloadDir ?? path.resolve(this.bundledIconsDir, '..', '..'));
+    this.bundledPayloadPkgPath = options.bundledPayloadPkgPath ? path.resolve(options.bundledPayloadPkgPath) : null;
   }
 
-  /** 将热更新解压目录切换为当前生效的 Mod DLL / 图标 / 载荷来源 */
-  async setPayloadOverride(extractedDir: string): Promise<void> {
+  /** 读取并缓存加密 .ifpkg 容器中的全部文件到内存（全程不向 %APPDATA% 落盘 winhttp.dll，彻底免疫杀软误杀缓存导致按钮变灰） */
+  private async getInMemoryPkgEntries(): Promise<Map<string, Buffer> | null> {
+    if (!this.bundledPayloadPkgPath) return null;
+    try {
+      const st = await fs.stat(this.bundledPayloadPkgPath);
+      if (!st.isFile()) return null;
+      const cacheKey = `${this.bundledPayloadPkgPath}:${st.size}:${st.mtimeMs}`;
+      if (this.cachedPkgKey === cacheKey && this.cachedPkgEntries) {
+        return this.cachedPkgEntries;
+      }
+      const raw = await fs.readFile(this.bundledPayloadPkgPath);
+      const entries = readIfPkgOrZipEntries(raw);
+      this.cachedPkgKey = cacheKey;
+      this.cachedPkgEntries = entries;
+      return entries;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 启动期校验内嵌 .ifpkg 可在内存中完整解密并含核心运行时 */
+  async warmPayloadPackage(): Promise<void> {
+    if (!this.bundledPayloadPkgPath) return;
+    const entries = await this.getInMemoryPkgEntries();
+    if (
+      !entries ||
+      !entries.has('ItemForge/ItemForge.dll') ||
+      !entries.has('winhttp.dll') ||
+      !entries.has('BepInEx/core/BepInEx.dll')
+    ) {
+      throw new MissingResourceError(`内置加密载荷包缺少核心组件：${this.bundledPayloadPkgPath}`);
+    }
+  }
+
+  private async hasCompleteDiskPayload(): Promise<boolean> {
+    return (
+      (await existsSafe(path.join(this.bundledPayloadDir, 'winhttp.dll'))) &&
+      (await existsSafe(path.join(this.bundledPayloadDir, 'BepInEx', 'core', 'BepInEx.dll'))) &&
+      (await existsSafe(path.join(this.bundledPayloadDir, 'ItemForge', 'ItemForge.dll')))
+    );
+  }
+
+  private async hasCompleteInMemoryPayload(): Promise<boolean> {
+    const entries = await this.getInMemoryPkgEntries();
+    return Boolean(
+      entries &&
+        entries.has('winhttp.dll') &&
+        entries.has('BepInEx/core/BepInEx.dll') &&
+        entries.has('ItemForge/ItemForge.dll')
+    );
+  }
+
+  private async readBundledDllBytes(): Promise<Buffer | null> {
+    const diskBytes = await readOptionalFile(this.bundledDllPath);
+    if (diskBytes !== null) {
+      return diskBytes;
+    }
+    const entries = await this.getInMemoryPkgEntries();
+    return entries?.get('ItemForge/ItemForge.dll') ?? null;
+  }
+
+  /** 将热更新解压目录或加密 .ifpkg 切换为当前生效的 Mod DLL / 图标 / 载荷来源 */
+  async setPayloadOverride(extractedDir: string, pkgPath?: string | null): Promise<void> {
     const resolved = path.resolve(extractedDir);
     const nextDll = path.join(resolved, 'ItemForge', 'ItemForge.dll');
-    const dllBytes = await readOptionalFile(nextDll);
-    if (!dllBytes || dllBytes.length < 64 || dllBytes[0] !== 0x4d || dllBytes[1] !== 0x5a) {
+    const diskDllBytes = await readOptionalFile(nextDll);
+    let validDiskDll = Boolean(diskDllBytes && diskDllBytes.length >= 64 && diskDllBytes[0] === 0x4d && diskDllBytes[1] === 0x5a);
+
+    if (pkgPath) {
+      const resolvedPkg = path.resolve(pkgPath);
+      const rawPkg = await readOptionalFile(resolvedPkg);
+      if (rawPkg) {
+        const entries = readIfPkgOrZipEntries(rawPkg);
+        const memDll = entries.get('ItemForge/ItemForge.dll');
+        if (memDll && memDll.length >= 64 && memDll[0] === 0x4d && memDll[1] === 0x5a) {
+          this.bundledPayloadPkgPath = resolvedPkg;
+          this.cachedPkgKey = null;
+          this.cachedPkgEntries = entries;
+          if (!validDiskDll) {
+            this.bundledDllPath = nextDll;
+            this.bundledIconsDir = path.join(resolved, 'ItemForge', 'icons');
+            validDiskDll = true;
+          }
+        }
+      }
+    }
+
+    if (!validDiskDll) {
       throw new InvalidOperationError(`热更包缺少合法的 ItemForge/ItemForge.dll：${resolved}`);
     }
     this.bundledDllPath = nextDll;
@@ -270,23 +358,30 @@ export class GameSyncService {
 
   /** 是否为加固金库模式（完整载荷具备 BepInEx+ItemForge.dll，且不含明文 items.json 与默认裸 PNG） */
   private async isHardenedVaultPayload(): Promise<boolean> {
-    if (!(await existsSafe(this.bundledDllPath))) return false;
-    const hasFullPayload =
-      (await existsSafe(path.join(this.bundledPayloadDir, 'winhttp.dll'))) &&
-      (await existsSafe(path.join(this.bundledPayloadDir, 'BepInEx', 'core', 'BepInEx.dll'))) &&
-      (await existsSafe(path.join(this.bundledPayloadDir, 'ItemForge', 'ItemForge.dll')));
-    if (!hasFullPayload) return false;
-    const hasPlainItems = await existsSafe(path.join(this.bundledPayloadDir, 'ItemForge', 'items.json'));
-    const hasPlainIcon = await existsSafe(path.join(this.bundledIconsDir, '900000001.png'));
-    return !hasPlainItems && !hasPlainIcon;
+    if (await this.hasCompleteDiskPayload()) {
+      const hasPlainItems = await existsSafe(path.join(this.bundledPayloadDir, 'ItemForge', 'items.json'));
+      const hasPlainIcon = await existsSafe(path.join(this.bundledIconsDir, '900000001.png'));
+      return !hasPlainItems && !hasPlainIcon;
+    }
+    const entries = await this.getInMemoryPkgEntries();
+    if (
+      entries &&
+      entries.has('winhttp.dll') &&
+      entries.has('BepInEx/core/BepInEx.dll') &&
+      entries.has('ItemForge/ItemForge.dll')
+    ) {
+      return !entries.has('ItemForge/items.json') && !entries.has('ItemForge/icons/900000001.png');
+    }
+    return false;
   }
 
   /** 应用已下载校验通过的远端 Mod 热更包：切换内置载荷源，若游戏已安装 BepInEx 则原子更新 DLL + 同步刷新 .itemforge-manifest.json 与未自定义受管资产 */
   async applyRemoteModPayload(
     extractedDir: string,
-    config: ForgeConfig
+    config: ForgeConfig,
+    pkgPath?: string | null
   ): Promise<{ deployedToGame: boolean; targetPath: string | null; updatedFiles: number; message: string }> {
-    await this.setPayloadOverride(extractedDir);
+    await this.setPayloadOverride(extractedDir, pkgPath);
     if (!config.gamePath.trim()) {
       return {
         deployedToGame: false,
@@ -319,7 +414,10 @@ export class GameSyncService {
       await fs.mkdir(paths.pluginDir, { recursive: true });
       await this.createBackupSnapshot(config.gamePath, '远程热更新前自动备份');
 
-      const dllBuf = await fs.readFile(this.bundledDllPath);
+      const dllBuf = await this.readBundledDllBytes();
+      if (!dllBuf) {
+        throw new MissingResourceError(`热更包缺少合法的 ItemForge.dll：${this.bundledDllPath}`);
+      }
       const changes: FileChange[] = [{ target: paths.dllPath, content: dllBuf }];
       const manifestUpdates = new Map<string, { sha256: string; length: number }>();
       manifestUpdates.set('bepinex\\plugins\\itemforge\\itemforge.dll', {
@@ -438,10 +536,10 @@ export class GameSyncService {
   }
 
   async getStatus(items: ItemDefinition[], config: ForgeConfig, lastSyncedAt: string | null): Promise<GameStatus> {
-    const bundledStat = await statSafe(this.bundledDllPath);
-    const bundledPayloadAvailable =
-      (await existsSafe(path.join(this.bundledPayloadDir, 'winhttp.dll'))) &&
-      (await existsSafe(path.join(this.bundledPayloadDir, 'BepInEx', 'core', 'BepInEx.dll')));
+    const bundledDllBytes = await this.readBundledDllBytes();
+    const bundledDllAvailable = bundledDllBytes !== null;
+    const bundledDllSize = bundledDllBytes ? bundledDllBytes.byteLength : 0;
+    const bundledPayloadAvailable = (await this.hasCompleteDiskPayload()) || (await this.hasCompleteInMemoryPayload());
     const backups = await this.listBackups();
     const enabledWorkspaceItems = items.filter((i) => i.enabled);
 
@@ -453,8 +551,8 @@ export class GameSyncService {
         pluginInstalled: false,
         pluginSize: 0,
         pluginVersionHint: '未配置路径',
-        bundledDllAvailable: bundledStat.exists,
-        bundledDllSize: bundledStat.size,
+        bundledDllAvailable,
+        bundledDllSize,
         bundledPayloadAvailable,
         installManifestPresent: false,
         gameItemsCount: 0,
@@ -561,8 +659,8 @@ export class GameSyncService {
     if (!bepStat.exists) runtime.push({ id: -2, name: 'BepInEx/core/BepInEx.dll', kind: 'runtime', detail: 'BepInEx 核心缺失；插件无法加载。' });
     if (!winhttpStat.exists) runtime.push({ id: -3, name: 'winhttp.dll', kind: 'runtime', detail: 'Doorstop 启动代理缺失；BepInEx 无法从游戏启动。' });
 
-    const [bundledDllHash, installedDllHash, gameConfigRaw, gameIcons] = await Promise.all([
-      hashSafe(this.bundledDllPath),
+    const bundledDllHash = bundledDllBytes ? sha256(bundledDllBytes) : null;
+    const [installedDllHash, gameConfigRaw, gameIcons] = await Promise.all([
       hashSafe(paths.dllPath),
       fs.readFile(paths.configJsonPath, 'utf8').catch((err: unknown) => {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
@@ -574,7 +672,7 @@ export class GameSyncService {
       }),
     ]);
 
-    if (!bundledStat.exists) runtime.push({ id: -4, name: '内置 ItemForge.dll', kind: 'runtime', detail: '管理器内置 DLL 缺失。' });
+    if (!bundledDllAvailable) runtime.push({ id: -4, name: '内置 ItemForge.dll', kind: 'runtime', detail: '管理器内置 DLL 缺失。' });
     if (!dllStat.exists) runtime.push({ id: -5, name: 'ItemForge.dll', kind: 'runtime', detail: '游戏插件 DLL 未部署。' });
     else if (installedDllHash !== bundledDllHash) runtime.push({ id: -5, name: 'ItemForge.dll', kind: 'runtime', detail: '游戏 DLL 与管理器内置 DLL 的 SHA-256 不一致。' });
 
@@ -656,7 +754,7 @@ export class GameSyncService {
       exeStat.exists &&
       bepStat.exists &&
       winhttpStat.exists &&
-      bundledStat.exists &&
+      bundledDllAvailable &&
       dllStat.exists &&
       bundledDllHash !== null &&
       installedDllHash === bundledDllHash &&
@@ -673,8 +771,8 @@ export class GameSyncService {
       pluginInstalled: dllStat.exists,
       pluginSize: dllStat.size,
       pluginVersionHint: versionHint,
-      bundledDllAvailable: bundledStat.exists,
-      bundledDllSize: bundledStat.size,
+      bundledDllAvailable,
+      bundledDllSize,
       bundledPayloadAvailable,
       installManifestPresent: manifestPresent,
       gameItemsCount: gameItems.length,
@@ -691,7 +789,11 @@ export class GameSyncService {
   }
 
   private async resolveIcon(id: number): Promise<{ content: Buffer; custom: boolean } | null> {
-    const bundled = await readOptionalFile(path.join(this.bundledIconsDir, `${id}.png`));
+    let bundled = await readOptionalFile(path.join(this.bundledIconsDir, `${id}.png`));
+    if (!bundled) {
+      const memEntries = await this.getInMemoryPkgEntries();
+      bundled = memEntries?.get(`ItemForge/icons/${id}.png`) ?? null;
+    }
     const local = await readOptionalFile(this.storage.getIconPath(id));
     if (local) return { content: local, custom: bundled === null || !local.equals(bundled) };
     return bundled ? { content: bundled, custom: false } : null;
@@ -907,14 +1009,13 @@ export class GameSyncService {
     if (!(await existsSafe(paths.winhttpPath))) {
       throw new InvalidOperationError('目标目录缺少 Doorstop winhttp.dll，拒绝部署插件；请先安装完整 ItemForge 包。');
     }
-    const bundledStat = await statSafe(this.bundledDllPath);
-    if (!bundledStat.exists) {
+    const dllBuf = await this.readBundledDllBytes();
+    if (!dllBuf) {
       throw new MissingResourceError(`未找到编译好的插件文件：${this.bundledDllPath}`);
     }
 
     await fs.mkdir(paths.pluginDir, { recursive: true });
     const backup = await this.createBackupSnapshot(config.gamePath, '部署插件前自动备份');
-    const dllBuf = await fs.readFile(this.bundledDllPath);
     const changes: FileChange[] = [{ target: paths.dllPath, content: dllBuf }];
     // P0-07: 同步更新 .itemforge-manifest.json 内 ItemForge.dll 的哈希记录，保证后续卸载/升级不报 409
     const prevManifest = await this.readInstallManifest(paths.normalized);
@@ -1022,33 +1123,52 @@ export class GameSyncService {
   }
 
   private async readBundledPayloadEntries(): Promise<Array<{ relTarget: string; bytes: Buffer; hash: string }>> {
-    const winhttp = path.join(this.bundledPayloadDir, 'winhttp.dll');
-    const bepCore = path.join(this.bundledPayloadDir, 'BepInEx', 'core', 'BepInEx.dll');
-    if (!(await existsSafe(winhttp)) || !(await existsSafe(bepCore))) {
-      throw new MissingResourceError(`缺少内置完整安装包载荷目录：${this.bundledPayloadDir}`);
-    }
-    const allFiles = (await listFilesRecursive(this.bundledPayloadDir)).sort();
     const out: Array<{ relTarget: string; bytes: Buffer; hash: string }> = [];
-    for (const full of allFiles) {
-      const rel = path.relative(this.bundledPayloadDir, full).replace(/\//g, '\\');
-      const bytes = await fs.readFile(full);
-      if (bytes.length === 0) throw new InvalidOperationError(`内置载荷存在空文件：${rel}`);
-      if (rel.toLowerCase().endsWith('.dll') && (bytes.length < 64 || bytes[0] !== 0x4d || bytes[1] !== 0x5a)) {
-        throw new InvalidOperationError(`内置载荷 PE 文件头无效：${rel}`);
+    const validateAndPush = (relWin: string, bytes: Buffer) => {
+      if (bytes.length === 0) throw new InvalidOperationError(`内置载荷存在空文件：${relWin}`);
+      if (relWin.toLowerCase().endsWith('.dll') && (bytes.length < 64 || bytes[0] !== 0x4d || bytes[1] !== 0x5a)) {
+        throw new InvalidOperationError(`内置载荷 PE 文件头无效：${relWin}`);
       }
-      if (rel.startsWith('ItemForge\\icons\\') && rel.toLowerCase().endsWith('.png')) {
+      if (relWin.startsWith('ItemForge\\icons\\') && relWin.toLowerCase().endsWith('.png')) {
         const png = PNG.sync.read(bytes);
         if (png.width !== 128 || png.height !== 128) {
-          throw new InvalidOperationError(`内置载荷图标尺寸非 128x128：${rel}`);
+          throw new InvalidOperationError(`内置载荷图标尺寸非 128x128：${relWin}`);
         }
       }
       let relTarget: string;
-      if (rel.startsWith('ItemForge\\')) relTarget = 'BepInEx\\plugins\\ItemForge\\' + rel.slice('ItemForge\\'.length);
-      else if (rel.startsWith('WorkshopTemplates\\')) relTarget = 'PummelParty_Data\\StreamingAssets\\WorkshopTemplates\\' + rel.slice('WorkshopTemplates\\'.length);
-      else relTarget = rel;
+      if (relWin.startsWith('ItemForge\\')) relTarget = 'BepInEx\\plugins\\ItemForge\\' + relWin.slice('ItemForge\\'.length);
+      else if (relWin.startsWith('WorkshopTemplates\\')) relTarget = 'PummelParty_Data\\StreamingAssets\\WorkshopTemplates\\' + relWin.slice('WorkshopTemplates\\'.length);
+      else relTarget = relWin;
       out.push({ relTarget, bytes, hash: sha256(bytes) });
+    };
+
+    if (await this.hasCompleteDiskPayload()) {
+      const allFiles = (await listFilesRecursive(this.bundledPayloadDir)).sort();
+      for (const full of allFiles) {
+        const rel = path.relative(this.bundledPayloadDir, full).replace(/\//g, '\\');
+        validateAndPush(rel, await fs.readFile(full));
+      }
+      return out;
     }
-    return out;
+
+    const memEntries = await this.getInMemoryPkgEntries();
+    if (
+      memEntries &&
+      memEntries.has('winhttp.dll') &&
+      memEntries.has('BepInEx/core/BepInEx.dll') &&
+      memEntries.has('ItemForge/ItemForge.dll')
+    ) {
+      const sortedKeys = Array.from(memEntries.keys()).sort();
+      for (const relPosix of sortedKeys) {
+        const bytes = memEntries.get(relPosix)!;
+        validateAndPush(relPosix.replace(/\//g, '\\'), bytes);
+      }
+      return out;
+    }
+
+    throw new MissingResourceError(
+      `缺少内置完整安装包载荷（已检查目录 ${this.bundledPayloadDir}${this.bundledPayloadPkgPath ? ` 与加密包 ${this.bundledPayloadPkgPath}` : ''}）；若曾被杀毒软件拦截，请将安装目录加入白名单后重新安装。`
+    );
   }
 
   /** 一键完整安装 BepInEx + Doorstop + ItemForge 完整载荷，并自动同步当前工作区道具与设置（一步到位直接就绪） */
@@ -1218,6 +1338,18 @@ export class GameSyncService {
       });
 
       await commitFileChanges(this.storage, paths.normalized, changes, '.itemforge-transaction.json');
+
+      // 落盘后即刻复核 3 个核心文件是否仍在磁盘，若 Windows 安全中心/杀毒软件在写入瞬间静默隔离了 winhttp.dll，第一时间给明确排障指引
+      const missingAfterWrite: string[] = [];
+      if (!(await existsSafe(paths.winhttpPath))) missingAfterWrite.push('winhttp.dll');
+      if (!(await existsSafe(paths.bepInExCore))) missingAfterWrite.push('BepInEx\\core\\BepInEx.dll');
+      if (!(await existsSafe(paths.dllPath))) missingAfterWrite.push('BepInEx\\plugins\\ItemForge\\ItemForge.dll');
+      if (missingAfterWrite.length > 0) {
+        throw new InvalidOperationError(
+          `写入后检测到 ${missingAfterWrite.join('、')} 被系统实时拦截或删除（通常是 Windows 安全中心 / 杀毒软件误杀 Doorstop 代理 DLL）。请打开「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」还原文件，并将游戏目录（${paths.normalized}）加入排除项后重试一键安装。`
+        );
+      }
+
       return { ok: true, installedFiles: payloadEntries.length, targetRoot: paths.normalized, autoSynced };
     });
   }
